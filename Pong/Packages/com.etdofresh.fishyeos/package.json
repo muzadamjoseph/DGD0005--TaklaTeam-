@@ -1,0 +1,16 @@
+{
+  "name": "com.etdofresh.fishyeos",
+  "displayName": "FishNet-FishyEOS",
+  "version": "0.0.6",
+  "unity": "2020.1",
+  "description": "FishNet-FishyEOS",
+  "type": "library",
+  "samples": [
+    {
+      "displayName": "EOS Lobby Sample",
+      "description": "Contains a simple lobby sample for EOS using FishNet-FishyEOS",
+      "path": "Samples~/EOS Lobby"
+    }
+  ],
+  "_fingerprint": "b8cefeb5b03ea2dd068ce847fa04dd6a5e351210"
+}
