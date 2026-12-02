@@ -52,3 +52,17 @@ The host's own client is client 32767 now (FishyEOS gives the host client `short
 
 1. **Which scripts did we change?** None: only the NetworkManager object in the scene changed, the paddle, ball, score and HUD scripts were not touched.
 2. **Why is Start Host slower?** In those two seconds FishyEOS logs this PC in to EOS Connect with its Device ID (and creates the Device ID the first time), gets back the Product User ID that is our address, and opens the P2P socket; the server is `Started` only after that.
+
+## Step 4 — two buttons and an id
+
+In `ConnectionHud` (Notes 5.2):
+
+- [x] Fields `_myId` and `_hostId`, methods `HostP2P` and `JoinP2P`.
+- [x] `OnServerState`: on `Started`, `_myId = _nm.TransportManager.GetTransport<FishyEOS>().LocalProductUserId;`. On `Stopped` it goes back to `""`.
+- [x] `OnGUI`, nothing running: **Host P2P**, a text field for `_hostId`, **Join P2P**.
+- [x] Server `Started`: `MY ID:` and the id under it (its own line, so 32 characters are never cut by the 300 px box), and **Copy** → `GUIUtility.systemCopyBuffer = _myId;`.
+- [x] Stop Host: `_myId = "";`.
+
+Play ▸ **Host P2P**: after about two seconds the HUD shows `MY ID: 0002c20e9c614577a60a563ed66b723d`, 32 characters. **Copy**, then pasted into a text file: `0002c20e9c614577a60a563ed66b723d`, the same id, and the same one the Console printed in `[ServerPeer] Authenticated with EOS Connect.` Stop Host: back to the buttons, the id is gone.
+
+![Host P2P: the id on the HUD](img/step4_host_id.png)

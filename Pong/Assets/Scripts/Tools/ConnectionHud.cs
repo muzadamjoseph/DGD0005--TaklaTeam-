@@ -6,6 +6,7 @@
 //   NetworkManager.ClientManager.StartConnection(address, port) -> connect as a client
 //   both of them, in this one process, client on 127.0.0.1      -> a host (Week 5: Start Host)
 //   Host via Relay / Join via Relay with a six-letter code      -> the same, through Unity Relay (Week 6, RelayLink)
+//   Host P2P / Join P2P with the host's Product User ID         -> the same star, on Epic's road (Week 9, FishyEOS)
 //
 // This file knows nothing about paddles, balls or scores. Your own scripts talk to it through
 // two static hooks, so the HUD never dictates how you name or structure your gameplay code:
@@ -26,6 +27,7 @@ using FishNet.Editing.NetworkProfiler;
 using FishNet.Managing;
 using FishNet.Managing.Statistic;
 using FishNet.Transporting;
+using FishNet.Transporting.FishyEOSPlugin;   // FishyEOS (Week 9)
 using UnityEngine;
 
 public class ConnectionHud : MonoBehaviour
@@ -83,7 +85,16 @@ public class ConnectionHud : MonoBehaviour
         if (_traffic != null) _traffic.OnNetworkTraffic -= OnTraffic;
     }
 
-    private void OnServerState(ServerConnectionStateArgs args) => _serverState = args.ConnectionState;
+    private void OnServerState(ServerConnectionStateArgs args)
+    {
+        _serverState = args.ConnectionState;
+        if (args.ConnectionState == LocalConnectionState.Started && IsEos())
+        {
+            _myId = _nm.TransportManager.GetTransport<FishyEOS>().LocalProductUserId;   // only now: the login is done
+        }
+        if (args.ConnectionState == LocalConnectionState.Stopped) _myId = "";
+    }
+
     private void OnClientState(ClientConnectionStateArgs args) => _clientState = args.ConnectionState;
 
     // Once per tick: the bytes of THAT tick, in and out, for the server side and the client side of this process.
@@ -131,6 +142,26 @@ public class ConnectionHud : MonoBehaviour
         _nm.ClientManager.StopConnection();
         _nm.ServerManager.StopConnection(true);
         _relayCode = "";                          // the room dies with its host, so does the code
+        _myId = "";                               // and so does the host's P2P address
+    }
+
+    // ---------- Week 9, Homework 5 (Notes 5.2 and 6): the same star on FishyEOS ----------
+    private string _myId = "";        // the host shows it: its Product User ID, 32 characters
+    private string _hostId = "";      // the guest pastes it
+
+    private bool IsEos() => _nm.TransportManager.Transport is FishyEOS;
+
+    private void HostP2P()
+    {
+        _nm.ServerManager.StartConnection();          // logs in with the Device ID, then listens on the socket
+        _nm.ClientManager.StartConnection();          // the host's own client. No address
+    }
+
+    private void JoinP2P()
+    {
+        FishyEOS eos = _nm.TransportManager.GetTransport<FishyEOS>();
+        eos.RemoteProductUserId = _hostId.Trim();     // BEFORE StartConnection
+        _nm.ClientManager.StartConnection();
     }
 
     // ---------- Week 6, Step 6 (Notes 6.2): host and join through Unity Relay ----------
@@ -165,7 +196,25 @@ public class ConnectionHud : MonoBehaviour
         // the box grows with its content: on a host the server lines and the client lines are all here at once
         GUILayout.BeginArea(new Rect(10, 10, 300, Screen.height - 20));
         GUILayout.BeginVertical(GUI.skin.box);
-        GUILayout.Label("<b>PONG — Week 6: Relay</b>", Rich());
+        GUILayout.Label("<b>PONG — Week 9: P2P (FishyEOS)</b>", Rich());
+
+        // --- Week 9: the host's Product User ID, while the server runs on FishyEOS ---
+        if (_myId != "" && _serverState == LocalConnectionState.Started)
+        {
+            GUILayout.Label("<b>MY ID:</b>", Rich());
+            GUILayout.Label($"<b>{_myId}</b>", Wrap());             // 32 characters on their own line, never cut
+            if (GUILayout.Button("Copy")) GUIUtility.systemCopyBuffer = _myId;
+            GUILayout.Space(6);
+        }
+
+        // --- Week 9: host or join on Epic's road, only when nothing is running ---
+        if (bothStopped && !_relayBusy && IsEos())
+        {
+            if (GUILayout.Button("Host P2P")) HostP2P();
+            _hostId = GUILayout.TextField(_hostId, 64);
+            if (GUILayout.Button("Join P2P")) JoinP2P();
+            GUILayout.Space(6);
+        }
 
         // --- the join code, big, while this process hosts a Relay room ---
         if (_relayCode != "" && _serverState == LocalConnectionState.Started)
@@ -217,7 +266,7 @@ public class ConnectionHud : MonoBehaviour
         string stats = _traffic == null ? "  (statistics disabled: StatisticsManager ▸ Network Traffic ▸ Enable Mode)" : "";
         if (_serverState == LocalConnectionState.Started)
         {
-            GUILayout.Label($"Server: {_nm.ServerManager.Clients.Count} client(s) {(_relayCode != "" ? "through the Relay" : $"on UDP {port}")}");
+            GUILayout.Label($"Server: {_nm.ServerManager.Clients.Count} client(s) {(IsEos() ? "on FishyEOS" : _relayCode != "" ? "through the Relay" : $"on UDP {port}")}");
             GUILayout.Label($"Server traffic: in {_srvInBytes} B/s, out {_srvOutBytes} B/s{stats}");
         }
         if (_clientState == LocalConnectionState.Started)
@@ -251,6 +300,12 @@ public class ConnectionHud : MonoBehaviour
     private static GUIStyle Rich()
     {
         GUIStyle s = new GUIStyle(GUI.skin.label) { richText = true };
+        return s;
+    }
+
+    private static GUIStyle Wrap()
+    {
+        GUIStyle s = new GUIStyle(GUI.skin.label) { richText = true, wordWrap = true, fontSize = 12 };
         return s;
     }
 
