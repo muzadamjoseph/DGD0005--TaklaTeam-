@@ -43,3 +43,6 @@ __MACOSX/
 *.unitypackage
 *.app
 crashlytics-build.properties
+
+# Homework 5: the EOS keys (Client Secret) never go to GitHub
+Assets/StreamingAssets/EOS/

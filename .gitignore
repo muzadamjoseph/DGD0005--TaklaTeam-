@@ -107,3 +107,6 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# Homework 5: the EOS keys, from the repo root too
+Pong/Assets/StreamingAssets/EOS/
