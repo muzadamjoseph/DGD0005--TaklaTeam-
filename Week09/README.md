@@ -1,13 +1,13 @@
 # Week 9 — Homework 5: our star, on Epic's road
 
-**Team Takla:** Yusuf Arda Göçer · Efe Can Eser · Bora Deniz Nural — Unity 6000.3.2f1 · FishNet 4.7.4 · branch `dgd0005-EfeCanEser`
+**Team Takla:** Yusuf Arda Göçer · Efe Can Eser · Bora Deniz Nural — Unity 6000.3.2f1 · FishNet 4.7.4 · branch `p2p`
 
 Our Pong stays a star: one host in the middle, the guests around it. Only the road between the PCs changes, from Tugboat / Unity Relay to FishyEOS (Epic Online Services).
 
 ## Before we start
 
 - [x] Our newest Pong works: Start Host, a guest joins (Week 6, Homework 3).
-- [x] All work is on the branch `dgd0005-EfeCanEser`.
+- [x] All work is on the branch `p2p`.
 
 ## Step 1 — a product at Epic
 
@@ -71,7 +71,7 @@ Play ▸ **Host P2P**: after about two seconds the HUD shows `MY ID: 0002c20e9c6
 
 Two players meet only with the same keys, so the partner runs our Pong with our keys.
 
-- [x] The partner gets branch `dgd0005-EfeCanEser` (clone) or our Windows build `Pong_Week09_P2P.zip`, plus the folder `Assets/StreamingAssets/EOS/` as a zip, in a private message. Not on GitHub, not in the group chat.
+- [x] The partner gets branch `p2p` (clone) or our Windows build `Pong_Week09_P2P.zip`, plus the folder `Assets/StreamingAssets/EOS/` as a zip, in a private message. Not on GitHub, not in the group chat.
 - [x] Host: Efe's PC, **Host P2P**, id `0002c20e9c614577a60a563ed66b723d` sent by private message.
 - [ ] Partner (Yusuf or Bora): paste the id, **Join P2P**, play to 3 points, then Efe clicks **Stop Host** in the middle of a rally.
 
