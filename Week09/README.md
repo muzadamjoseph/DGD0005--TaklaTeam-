@@ -73,15 +73,27 @@ Two players meet only with the same keys, so the partner runs our Pong with our 
 
 - [x] The partner gets branch `p2p` (clone) or our Windows build `Pong_Week09_P2P.zip`, plus the folder `Assets/StreamingAssets/EOS/` as a zip, in a private message. Not on GitHub, not in the group chat.
 - [x] Host: Efe's PC, **Host P2P**, id `0002c20e9c614577a60a563ed66b723d` sent by private message.
-- [ ] Partner (Yusuf or Bora): paste the id, **Join P2P**, play to 3 points, then Efe clicks **Stop Host** in the middle of a rally.
+- [x] Partner: Bora, on his own PC in another city, ran our build, pasted the id, **Join P2P**, we played to 3 points, then Efe clicked **Stop Host** in the middle of a rally.
 
 One thing we found while making the build: the EOS plugin crashes on its first log line when the game folder has Turkish letters in its path (`ExecutionEngineException: String conversion error: Illegal byte sequence`, our first build sat in a folder named with `ç`, `ı` and `ş`). Host P2P then does nothing. Moved to `D:\PongKit\`, it works. The partner's instructions say: unzip to a path without Turkish letters.
 
-| What we do | Host PC (Efe) | Partner PC |
+| What we do | Host PC (Efe) | Partner PC (Bora) |
 |---|---|---|
-| Host P2P, partner joins | LEFT paddle, RTT 0 on the host side (the HUD reads 33 ms, one tick, the same as Week 5) | RIGHT paddle, RTT: from the partner's HUD |
-| Play | one ball, one score | the same ball, the same score |
-| Stop Host | back to the buttons (tested) | `HOST LEFT` |
+| Host P2P, partner joins | LEFT paddle (client 32767), `Server: 2 client(s) on FishyEOS`, RTT 33 ms on the HUD (one tick: the host's own client, the same as Week 5) | RIGHT paddle (client 1), `Client 1 joined as RIGHT`, RTT 120 ms with Force relay (see Step 6) |
+| Play | one ball, score `LEFT 1 : 1 RIGHT`, then `1 : 2` | the same ball, the same `1 : 1`, then `1 : 2`, the same feed lines |
+| Stop Host | back to the buttons | back to the buttons, `Paddles in All: 0`. **No `HOST LEFT`**: our HUD had no such message yet (fixed below) |
+
+Our window and Bora's window in the same game, both at `LEFT 1 : 1 RIGHT`:
+
+| Host (Efe) | Partner (Bora) |
+|---|---|
+| ![Efe's window, host](img/step5_host_round1.png) | ![Bora's window, guest](img/step5_partner_round1.jpg) |
+
+Bora's window right after Stop Host: back to the buttons, but nothing told him why.
+
+![Bora's window after Stop Host](img/step5_partner_after_stop.jpg)
+
+**Fix after the run: `HOST LEFT`.** The guest's client now remembers that it was `Started`. When it reaches `Stopped` and nobody in that window clicked Stop Client, Stop Server or Stop Host, the host went away: the HUD shows a big yellow `HOST LEFT` with "The host stopped, the match is over. Join again with a new id." and the Console prints `[Client] HOST LEFT: the host stopped, the match is over.` It stays until the next Join. A first version compared with the previous state and never fired, because FishNet goes `Started → Stopping → Stopped`, so the state before `Stopped` is `Stopping`. Tested on one PC (a server build plus the editor as a guest, the guest's connection closed from outside the HUD buttons): `HOST LEFT` appears; clicking our own Stop Client does not show it. The partner build was rebuilt with this fix.
 
 1. **What did the guest type instead of an IP?** The host's Product User ID, the 32 characters `0002c20e9c614577a60a563ed66b723d`, pasted, not typed.
 2. **The host stopped and the guest's game ended: star or mesh?** A star: the guest was connected only to the host, so when the middle of the star leaves there is nobody left to talk to; in a mesh the other players would still be connected to each other.
@@ -93,11 +105,25 @@ One thing we found while making the build: the EOS plugin crashes on its first l
 - [x] HUD toggle **Force relay**. `HostP2P` and `JoinP2P` start with `ApplyRelayControl()`: the two `SetRelayControl` lines, `ForceRelays` when the toggle is on, `AllowRelays` when it is off (so turning it off really goes back to the default without a restart).
 - [x] Tested on the host: toggle off ▸ `[P2P] Relay control: AllowRelays`, toggle on ▸ `[P2P] Relay control: ForceRelays`, then `A new connection established listener has been bound` from EOS.
 
+Host: Efe, partner: Bora, two homes in two cities. Bora's id in our Console: `00026d9b0d5947b691801a5899cd38f1`.
+
 | Setting | Host Console says | Guest RTT |
 |---|---|---|
-| `AllowRelays` (default) | `[P2P] <guest id>: DirectConnection` or `RelayedConnection`, from the run with the partner | from the partner's HUD |
-| `ForceRelays` | `[P2P] <guest id>: RelayedConnection` | from the partner's HUD |
+| `AllowRelays` (default) | `[P2P] 00026d9b0d5947b691801a5899cd38f1: RelayedConnection` | the HUD read `0 ms` at `1 : 1`: no usable number, FishNet had not measured a round trip yet when the screenshot was taken |
+| `ForceRelays` (both PCs) | `[P2P] 00026d9b0d5947b691801a5899cd38f1: RelayedConnection` | **120 ms** |
 
-1. **Which road is faster, and why?** The direct one: the bytes go PC to PC in one leg, while the relay adds a second leg through Epic's server (and that server can be in another country).
+Even with `AllowRelays` EOS chose the relay: the punch between our two routers did not get through, so EOS fell back to its TURN relay. The fix list calls that a strict network and a correct result; at least one of our two home connections does not keep one public port for everybody. So both rows went the same road, and 120 ms is what Epic's relay costs us between the two cities.
+
+Host's Console with the `[P2P]` line, and Bora's HUD at 120 ms, in the Force relay round:
+
+![Efe's editor: RelayedConnection in the Console](img/step6_host_console_forcerelay.webp)
+
+| Host (Efe) | Partner (Bora), RTT 120 ms |
+|---|---|
+| ![Efe's window, Force relay](img/step6_host_forcerelay.png) | ![Bora's window, Force relay](img/step6_partner_forcerelay.jpg) |
+
+1. **Which road was faster, and why?** We could not race them: both runs ended up on the relay, because our routers did not let the punch through. A direct line would be faster, one leg PC to PC instead of two legs through Epic's server; our 120 ms is the relay's price.
 2. **What does a direct line tell your partner about you?** Our public IP address (and so roughly where we live and which provider we use); with the relay they only see Epic's server.
 3. **A game for strangers: which setting?** `ForceRelays`: a stranger never gets our IP, and we pay for it with a slower RTT.
+
+AI help: Helped with outlining the roadmap. Other than that, no AI was used.
