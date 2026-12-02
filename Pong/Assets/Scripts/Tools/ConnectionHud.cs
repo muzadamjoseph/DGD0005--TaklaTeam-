@@ -28,6 +28,8 @@ using FishNet.Managing;
 using FishNet.Managing.Statistic;
 using FishNet.Transporting;
 using FishNet.Transporting.FishyEOSPlugin;   // FishyEOS (Week 9)
+using FishNet.Plugins.FishyEOS.Util;         // EOS: the cached EOS interfaces
+using Epic.OnlineServices.P2P;               // direct or relayed
 using UnityEngine;
 
 public class ConnectionHud : MonoBehaviour
@@ -91,8 +93,13 @@ public class ConnectionHud : MonoBehaviour
         if (args.ConnectionState == LocalConnectionState.Started && IsEos())
         {
             _myId = _nm.TransportManager.GetTransport<FishyEOS>().LocalProductUserId;   // only now: the login is done
+            WatchConnections();
         }
-        if (args.ConnectionState == LocalConnectionState.Stopped) _myId = "";
+        if (args.ConnectionState == LocalConnectionState.Stopped)
+        {
+            _myId = "";
+            StopWatching();
+        }
     }
 
     private void OnClientState(ClientConnectionStateArgs args) => _clientState = args.ConnectionState;
@@ -148,20 +155,55 @@ public class ConnectionHud : MonoBehaviour
     // ---------- Week 9, Homework 5 (Notes 5.2 and 6): the same star on FishyEOS ----------
     private string _myId = "";        // the host shows it: its Product User ID, 32 characters
     private string _hostId = "";      // the guest pastes it
+    private bool _forceRelay;         // HUD toggle "Force relay": ForceRelays instead of the default AllowRelays
+    private ulong _peerNotify;        // handle of the [P2P] notification, so a second Host P2P does not log twice
 
     private bool IsEos() => _nm.TransportManager.Transport is FishyEOS;
 
     private void HostP2P()
     {
+        ApplyRelayControl();                          // before anybody connects
         _nm.ServerManager.StartConnection();          // logs in with the Device ID, then listens on the socket
         _nm.ClientManager.StartConnection();          // the host's own client. No address
     }
 
     private void JoinP2P()
     {
+        ApplyRelayControl();
         FishyEOS eos = _nm.TransportManager.GetTransport<FishyEOS>();
         eos.RemoteProductUserId = _hostId.Trim();     // BEFORE StartConnection
         _nm.ClientManager.StartConnection();
+    }
+
+    // Notes 6: the two SetRelayControl lines. Toggle off sets the default back, so off really means AllowRelays.
+    private void ApplyRelayControl()
+    {
+        P2PInterface p2p = EOS.GetCachedP2PInterface();
+        if (p2p == null) { Debug.LogWarning("[P2P] EOS is not ready yet, relay control not set."); return; }
+        var relay = new SetRelayControlOptions { RelayControl = _forceRelay ? RelayControl.ForceRelays : RelayControl.AllowRelays };
+        p2p.SetRelayControl(ref relay);
+        Debug.Log($"[P2P] Relay control: {relay.RelayControl}");
+    }
+
+    // Notes 6: EOS tells us once per connection whether the road is direct or relayed. Ask after Started.
+    private void WatchConnections()
+    {
+        StopWatching();
+        P2PInterface p2p = EOS.GetCachedP2PInterface();
+        var options = new AddNotifyPeerConnectionEstablishedOptions { LocalUserId = EOS.LocalProductUserId };
+        _peerNotify = p2p.AddNotifyPeerConnectionEstablished(ref options, null, OnPeer);
+    }
+
+    private void StopWatching()
+    {
+        if (_peerNotify == 0) return;
+        EOS.GetCachedP2PInterface()?.RemoveNotifyPeerConnectionEstablished(_peerNotify);
+        _peerNotify = 0;
+    }
+
+    private void OnPeer(ref OnPeerConnectionEstablishedInfo info)
+    {
+        Debug.Log($"[P2P] {info.RemoteUserId}: {info.NetworkType}");      // DirectConnection or RelayedConnection
     }
 
     // ---------- Week 6, Step 6 (Notes 6.2): host and join through Unity Relay ----------
@@ -210,6 +252,7 @@ public class ConnectionHud : MonoBehaviour
         // --- Week 9: host or join on Epic's road, only when nothing is running ---
         if (bothStopped && !_relayBusy && IsEos())
         {
+            _forceRelay = GUILayout.Toggle(_forceRelay, " Force relay");
             if (GUILayout.Button("Host P2P")) HostP2P();
             _hostId = GUILayout.TextField(_hostId, 64);
             if (GUILayout.Button("Join P2P")) JoinP2P();
