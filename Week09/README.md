@@ -66,3 +66,38 @@ In `ConnectionHud` (Notes 5.2):
 Play ▸ **Host P2P**: after about two seconds the HUD shows `MY ID: 0002c20e9c614577a60a563ed66b723d`, 32 characters. **Copy**, then pasted into a text file: `0002c20e9c614577a60a563ed66b723d`, the same id, and the same one the Console printed in `[ServerPeer] Authenticated with EOS Connect.` Stop Host: back to the buttons, the id is gone.
 
 ![Host P2P: the id on the HUD](img/step4_host_id.png)
+
+## Step 5 — the partner joins
+
+Two players meet only with the same keys, so the partner runs our Pong with our keys.
+
+- [x] The partner gets branch `p2p` (clone) or our Windows build `Pong_Week09_P2P.zip`, plus the folder `Assets/StreamingAssets/EOS/` as a zip, in a private message. Not on GitHub, not in the group chat.
+- [x] Host: Efe's PC, **Host P2P**, id `0002c20e9c614577a60a563ed66b723d` sent by private message.
+- [ ] Partner (Yusuf or Bora): paste the id, **Join P2P**, play to 3 points, then Efe clicks **Stop Host** in the middle of a rally.
+
+One thing we found while making the build: the EOS plugin crashes on its first log line when the game folder has Turkish letters in its path (`ExecutionEngineException: String conversion error: Illegal byte sequence`, our first build sat in a folder named with `ç`, `ı` and `ş`). Host P2P then does nothing. Moved to `D:\PongKit\`, it works. The partner's instructions say: unzip to a path without Turkish letters.
+
+| What we do | Host PC (Efe) | Partner PC |
+|---|---|---|
+| Host P2P, partner joins | LEFT paddle, RTT 0 on the host side (the HUD reads 33 ms, one tick, the same as Week 5) | RIGHT paddle, RTT: from the partner's HUD |
+| Play | one ball, one score | the same ball, the same score |
+| Stop Host | back to the buttons (tested) | `HOST LEFT` |
+
+1. **What did the guest type instead of an IP?** The host's Product User ID, the 32 characters `0002c20e9c614577a60a563ed66b723d`, pasted, not typed.
+2. **The host stopped and the guest's game ended: star or mesh?** A star: the guest was connected only to the host, so when the middle of the star leaves there is nobody left to talk to; in a mesh the other players would still be connected to each other.
+3. **A third player joins as a spectator: how many connections?** Our star has 2 (each guest to the host, n − 1); a mesh of 3 would have 3 × 2 ÷ 2 = 3, and the gap grows fast (4 players: 3 against 6).
+
+## Step 6 — direct or relayed?
+
+- [x] `WatchConnections` and `OnPeer` (Notes 6) in `ConnectionHud`. `WatchConnections();` runs in `OnServerState` on `Started`, next to `_myId`. On `Stopped` the notification is removed again, so a second Host P2P does not print every line twice.
+- [x] HUD toggle **Force relay**. `HostP2P` and `JoinP2P` start with `ApplyRelayControl()`: the two `SetRelayControl` lines, `ForceRelays` when the toggle is on, `AllowRelays` when it is off (so turning it off really goes back to the default without a restart).
+- [x] Tested on the host: toggle off ▸ `[P2P] Relay control: AllowRelays`, toggle on ▸ `[P2P] Relay control: ForceRelays`, then `A new connection established listener has been bound` from EOS.
+
+| Setting | Host Console says | Guest RTT |
+|---|---|---|
+| `AllowRelays` (default) | `[P2P] <guest id>: DirectConnection` or `RelayedConnection`, from the run with the partner | from the partner's HUD |
+| `ForceRelays` | `[P2P] <guest id>: RelayedConnection` | from the partner's HUD |
+
+1. **Which road is faster, and why?** The direct one: the bytes go PC to PC in one leg, while the relay adds a second leg through Epic's server (and that server can be in another country).
+2. **What does a direct line tell your partner about you?** Our public IP address (and so roughly where we live and which provider we use); with the relay they only see Epic's server.
+3. **A game for strangers: which setting?** `ForceRelays`: a stranger never gets our IP, and we pay for it with a slower RTT.
