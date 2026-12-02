@@ -89,9 +89,11 @@ Our window and Bora's window in the same game, both at `LEFT 1 : 1 RIGHT`:
 |---|---|
 | ![Efe's window, host](img/step5_host_round1.png) | ![Bora's window, guest](img/step5_partner_round1.jpg) |
 
-Bora's window right after Stop Host: back to the buttons, but nothing told him why.
+Bora's window right after Stop Host, in both rounds: back to the buttons, but nothing told him why.
 
-![Bora's window after Stop Host](img/step5_partner_after_stop.jpg)
+| Round 1, Force relay off | Round 2, Force relay on |
+|---|---|
+| ![Bora's window after Stop Host, round 1](img/step5_partner_after_stop.jpg) | ![Bora's window after Stop Host, round 2](img/step6_partner_after_stop_forcerelay.jpg) |
 
 **Fix after the run: `HOST LEFT`.** The guest's client now remembers that it was `Started`. When it reaches `Stopped` and nobody in that window clicked Stop Client, Stop Server or Stop Host, the host went away: the HUD shows a big yellow `HOST LEFT` with "The host stopped, the match is over. Join again with a new id." and the Console prints `[Client] HOST LEFT: the host stopped, the match is over.` It stays until the next Join. A first version compared with the previous state and never fired, because FishNet goes `Started → Stopping → Stopped`, so the state before `Stopped` is `Stopping`. Tested on one PC (a server build plus the editor as a guest, the guest's connection closed from outside the HUD buttons): `HOST LEFT` appears; clicking our own Stop Client does not show it. The partner build was rebuilt with this fix.
 
