@@ -102,7 +102,29 @@ public class ConnectionHud : MonoBehaviour
         }
     }
 
-    private void OnClientState(ClientConnectionStateArgs args) => _clientState = args.ConnectionState;
+    // HOST LEFT: the client was Started and stopped without anybody in THIS window clicking a stop button.
+    // On a guest that means the host went away (Stop Host, closed the game, lost the internet).
+    private bool _leavingOnPurpose;   // set by our own stop buttons, so they do not show HOST LEFT
+    private bool _hostLeft;           // shown big until this window connects again
+    private bool _wasConnected;       // Started at least once since the last Stopped (the order is Started, Stopping, Stopped)
+
+    private void OnClientState(ClientConnectionStateArgs args)
+    {
+        _clientState = args.ConnectionState;
+
+        if (args.ConnectionState == LocalConnectionState.Starting) _hostLeft = false;
+        if (args.ConnectionState == LocalConnectionState.Started) _wasConnected = true;
+        if (args.ConnectionState == LocalConnectionState.Stopped)
+        {
+            if (_wasConnected && !_leavingOnPurpose)
+            {
+                _hostLeft = true;
+                Debug.Log("[Client] HOST LEFT: the host stopped, the match is over.");
+            }
+            _leavingOnPurpose = false;
+            _wasConnected = false;
+        }
+    }
 
     // Once per tick: the bytes of THAT tick, in and out, for the server side and the client side of this process.
     private void OnTraffic(uint tick, BidirectionalNetworkTraffic serverTraffic, BidirectionalNetworkTraffic clientTraffic)
@@ -146,6 +168,7 @@ public class ConnectionHud : MonoBehaviour
     // Client first, then the server.
     private void StopHost()
     {
+        _leavingOnPurpose = true;
         _nm.ClientManager.StopConnection();
         _nm.ServerManager.StopConnection(true);
         _relayCode = "";                          // the room dies with its host, so does the code
@@ -240,6 +263,14 @@ public class ConnectionHud : MonoBehaviour
         GUILayout.BeginVertical(GUI.skin.box);
         GUILayout.Label("<b>PONG — Week 9: P2P (FishyEOS)</b>", Rich());
 
+        // --- the host went away while we were its guest ---
+        if (_hostLeft && _clientState == LocalConnectionState.Stopped)
+        {
+            GUILayout.Label("<b>HOST LEFT</b>", Big());
+            GUILayout.Label("The host stopped, the match is over. Join again with a new id.", Wrap());
+            GUILayout.Space(6);
+        }
+
         // --- Week 9: the host's Product User ID, while the server runs on FishyEOS ---
         if (_myId != "" && _serverState == LocalConnectionState.Started)
         {
@@ -283,6 +314,7 @@ public class ConnectionHud : MonoBehaviour
         }
         else if (GUILayout.Button($"Stop Server  [{_serverState}]"))
         {
+            _leavingOnPurpose = true;                 // on a host this also ends our own client
             _nm.ServerManager.StopConnection(true);
         }
         if (bothStopped && !_relayBusy && GUILayout.Button("Start Host")) StartHost();
@@ -301,6 +333,7 @@ public class ConnectionHud : MonoBehaviour
         }
         else if (GUILayout.Button($"Stop Client  [{_clientState}]"))
         {
+            _leavingOnPurpose = true;
             _nm.ClientManager.StopConnection();
         }
 
