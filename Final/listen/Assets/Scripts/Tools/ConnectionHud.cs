@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using FishNet;
 using FishNet.Transporting.UTP;
 using FishNet.Managing;
@@ -49,6 +50,8 @@ public class ConnectionHud : MonoBehaviour
         _nm.ClientManager.OnClientConnectionState += OnClientState;
         _port = NetMode.DefaultPort.ToString();
         _myIps = LocalIps();
+        address = PlayerPrefs.GetString("ip", address);           // the last IP we joined, so nobody types it twice
+        AudioListener.volume = PlayerPrefs.GetFloat("volume", 0.5f);
     }
 
     private void OnDestroy()
@@ -63,14 +66,24 @@ public class ConnectionHud : MonoBehaviour
     // HOST LEFT: our client was connected and stopped without us pressing a button.
     // On a guest that means the host (or the dedicated server) went away.
     private bool _leavingOnPurpose, _hostLeft, _wasConnected;
+    private string _connectingTo = "", _connectFailed = "";
+    private float _connectStart;
+
+    private static string CouldNotConnect(string who) =>
+        $"Could not connect to {who}. Is the {(NetMode.Listen ? "host" : "server")} running? " +
+        "Is the IP right (Tailscale: 100.x.x.x)? Is Tailscale on? Did Windows Firewall allow the game?";
 
     private void OnClientState(ClientConnectionStateArgs args)
     {
         _clientState = args.ConnectionState;
         if (args.ConnectionState == LocalConnectionState.Starting) _hostLeft = false;
-        if (args.ConnectionState == LocalConnectionState.Started) _wasConnected = true;
+        if (args.ConnectionState == LocalConnectionState.Started) { _wasConnected = true; _connectingTo = ""; }
         if (args.ConnectionState == LocalConnectionState.Stopped)
         {
+            // never got in: wrong IP, server not running, Tailscale off or the firewall said no
+            if (!_wasConnected && !_leavingOnPurpose && _connectingTo != "")
+                _connectFailed = CouldNotConnect(_connectingTo);
+            _connectingTo = "";
             if (_wasConnected && !_leavingOnPurpose)
             {
                 _hostLeft = true;
@@ -84,6 +97,27 @@ public class ConnectionHud : MonoBehaviour
     private void Update()
     {
         if (Input.GetKeyDown(KeyCode.F7)) ToggleLag();
+        if (Input.GetKeyDown(KeyCode.M)) SetVolume(AudioListener.volume > 0f ? 0f : 0.5f);
+
+        // the transport does not always report a failed connect, so we give up ourselves after 12 s
+        if (_connectingTo != "" && _clientState != LocalConnectionState.Started && Time.time - _connectStart > 12f)
+        {
+            _connectFailed = CouldNotConnect(_connectingTo);
+            _connectingTo = "";
+            _leavingOnPurpose = true;
+            _nm.ClientManager.StopConnection();
+            // UTP keeps its half-open driver after a failed connect, and then Start Host fails.
+            // Its own clean-up method is private, so we call it by name.
+            if (_nm.TransportManager.Transport is UnityTransport utp)
+                typeof(UnityTransport).GetMethod("ShutdownInternals", BindingFlags.NonPublic | BindingFlags.Instance)?.Invoke(utp, null);
+            _clientState = LocalConnectionState.Stopped;   // back to the start box even if no event comes
+        }
+    }
+
+    private static void SetVolume(float v)
+    {
+        AudioListener.volume = v;
+        PlayerPrefs.SetFloat("volume", v);
     }
 
     // ---------- start / stop ----------
@@ -117,6 +151,11 @@ public class ConnectionHud : MonoBehaviour
     private void Join()
     {
         if (_nm.TransportManager.Transport is UnityTransport utp) utp.SetConnectionData(address.Trim(), Port());
+        PlayerPrefs.SetString("ip", address.Trim());
+        _connectingTo = $"{address.Trim()}:{Port()}";
+        _connectStart = Time.time;
+        _leavingOnPurpose = false;   // may be left over from a connect that timed out
+        _connectFailed = "";
         _nm.ClientManager.StartConnection(address.Trim(), Port());
     }
 
@@ -177,6 +216,8 @@ public class ConnectionHud : MonoBehaviour
         if (bothStopped || _relayBusy) Lobby();
         else Bar(isHost);
 
+        VolumeSlider();
+
         if (Time.time < _flashUntil)
         {
             Rect r = new Rect(0, Screen.height * (BarHeight + 0.05f), Screen.width, 40);
@@ -204,6 +245,11 @@ public class ConnectionHud : MonoBehaviour
             GUILayout.Label(NetMode.Listen
                 ? "The host closed the game. The server was inside the host's game, so the match is gone for everybody."
                 : "The server program stopped. Start it again and join.", Wrap());
+            GUILayout.Space(6);
+        }
+        if (_connectFailed != "")
+        {
+            GUILayout.Label($"<color=#ff7766>{_connectFailed}</color>", Wrap());
             GUILayout.Space(6);
         }
 
@@ -236,7 +282,9 @@ public class ConnectionHud : MonoBehaviour
         }
         GUILayout.Space(6);
         GUILayout.Label($"This computer: {_myIps}", Wrap());
-        GUILayout.Label("A/D run, Space jump, E shuriken. First cat to 5 fish wins.", Wrap());
+        GUILayout.Label("<size=11>Same computer: 127.0.0.1. Other home: the Tailscale IP (100.x.x.x) of the " +
+                        (NetMode.Listen ? "host" : "server") + ".</size>", Wrap());
+        GUILayout.Label("A/D or arrows run, Space jump, E shuriken. First cat to 5 fish wins.", Wrap());
         GUILayout.EndVertical();
         GUILayout.EndArea();
     }
@@ -252,6 +300,8 @@ public class ConnectionHud : MonoBehaviour
         else if (GUILayout.Button("Stop Server", GUILayout.Width(90))) _nm.ServerManager.StopConnection(true);
         GUILayout.EndHorizontal();
 
+        if (_clientState == LocalConnectionState.Starting && _connectingTo != "")
+            GUILayout.Label($"<color=#ffcc55>Connecting to {_connectingTo} ...</color>", Rich());
         if (_clientState == LocalConnectionState.Started)
         {
             long rtt = _nm.TimeManager.RoundTripTime;
@@ -269,10 +319,26 @@ public class ConnectionHud : MonoBehaviour
         {
             List<string> ips = new List<string>();
             foreach (IPAddress ip in Dns.GetHostAddresses(Dns.GetHostName()))
-                if (ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip) && !ip.ToString().StartsWith("169.254.")) ips.Add(ip.ToString());
+            {
+                if (ip.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(ip) || ip.ToString().StartsWith("169.254.")) continue;
+                byte[] b = ip.GetAddressBytes();
+                // Tailscale gives every computer an address in 100.64.0.0/10. Show it first: that is the one friends need.
+                if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) ips.Insert(0, ip + " (Tailscale)");
+                else ips.Add(ip.ToString());
+            }
             return ips.Count > 0 ? string.Join(", ", ips) : "127.0.0.1";
         }
         catch (Exception) { return "?"; }
+    }
+
+    // bottom right corner, always there: the sound was too loud for some of us
+    private void VolumeSlider()
+    {
+        Rect r = new Rect(Screen.width - 230, Screen.height - 26, 222, 22);
+        GUI.Label(new Rect(r.x, r.y, 90, r.height), $"<size=12>Volume {AudioListener.volume * 100f:0}%</size>", Rich());
+        float v = GUI.HorizontalSlider(new Rect(r.x + 92, r.y + 6, 100, r.height), AudioListener.volume, 0f, 1f);
+        if (!Mathf.Approximately(v, AudioListener.volume)) SetVolume(v);
+        GUI.Label(new Rect(r.x + 198, r.y, 30, r.height), "<size=11>M</size>", Rich());
     }
 
     private static GUIStyle Rich() => new GUIStyle(GUI.skin.label) { richText = true };

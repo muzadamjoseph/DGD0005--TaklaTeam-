@@ -125,7 +125,7 @@ public class Match : NetworkBehaviour
         {
             if (i == _lastSpot) continue;
             bool near = false;
-            foreach (CatPlayer c in CatPlayer.All) if (Vector2.Distance(c.Pos.Value, fishSpots[i].position) < 2.5f) near = true;
+            foreach (CatPlayer c in CatPlayer.All) if (Vector2.Distance(c.Pos.Value, fishSpots[i].position) < 3.5f) near = true;   // further than the 3 m budget: F9 onto a new fish is always caught
             if (!near) ok.Add(i);
         }
         if (ok.Count == 0) for (int i = 0; i < fishSpots.Length; i++) if (i != _lastSpot) ok.Add(i);
@@ -234,7 +234,7 @@ public class Match : NetworkBehaviour
             {
                 hit.ServerStun(1.2f);
                 string lost = "";
-                if (hit.Fish.Value > 0) { hit.Fish.Value--; lost = ", dropped a fish"; }
+                if (hit.Fish.Value > 0) { hit.Fish.Value--; lost = $" ({hit.CatName} loses 1 fish)"; }
                 Announce($"{s.Thrower.CatName} hit {hit.CatName}{lost}");
                 RpcHit(hit);
                 _flying.RemoveAt(i);
@@ -252,17 +252,17 @@ public class Match : NetworkBehaviour
     // ---------------- effects (events, not state) ----------------
 
     [ObserversRpc]
-    private void RpcPickup(Vector2 at) => PlaySfx(pickupSound, 0.9f);
+    private void RpcPickup(Vector2 at) => PlaySfx(pickupSound, 0.6f);
 
     [ObserversRpc]
     private void RpcHit(CatPlayer victim)
     {
-        PlaySfx(hitSound, 1f);
-        if (victim != null && victim.IsOwner) Flash("You were hit! (1.2 s stunned)");
+        PlaySfx(hitSound, 0.6f);
+        if (victim != null && victim.IsOwner) Flash("You were hit! Stunned for 1.2 s, and you lost a fish if you had one");
     }
 
     [ObserversRpc]
-    private void RpcWin() => PlaySfx(winSound, 1f);
+    private void RpcWin() => PlaySfx(winSound, 0.7f);
 
     private void PlaySfx(AudioClip clip, float volume)
     {
@@ -271,7 +271,7 @@ public class Match : NetworkBehaviour
 
     public static void PlayRefused()
     {
-        if (Instance != null) Instance.PlaySfx(Instance.refusedSound, 1f);
+        if (Instance != null) Instance.PlaySfx(Instance.refusedSound, 0.5f);
     }
 
     // ---------------- text ----------------
@@ -310,12 +310,12 @@ public class Match : NetworkBehaviour
                 score.Append($"<color=#{ColorUtility.ToHtmlStringRGB(c.CatColor)}><b>{c.CatName} {c.Fish.Value}</b></color>{(c.IsOwner ? "<size=11> (you)</size>" : "")}    ");
         GUI.Label(new Rect(Screen.width * 0.3f, 2, Screen.width * 0.4f, barH), score.ToString(), ConnectionHud.Center(20));
 
-        StringBuilder feed = new StringBuilder("<size=11><i>server:</i>");
+        StringBuilder feed = new StringBuilder("<size=12><i>server:</i>");
         for (int i = Mathf.Max(0, Feed.Count - 3); i < Feed.Count; i++) feed.Append("\n").Append(Feed[i]);
         feed.Append("</size>");
         GUI.Label(new Rect(Screen.width * 0.71f, 2, Screen.width * 0.29f - 6, barH), feed.ToString(), _feedStyle);
 
-        GUI.Label(new Rect(8, Screen.height - 22, 600, 20), "<size=11>A/D run  Space jump  E shuriken  |  F7 lag test  F8 / F9 / F10 cheats  R restart</size>", _feedStyle);
+        GUI.Label(new Rect(8, Screen.height - 24, Screen.width - 250, 22), "<size=13><b>A/D or arrows</b> run   <b>Space</b> jump   <b>E</b> shuriken   <color=#aaaaaa>|  F7 lag test   F8 / F9 / F10 cheats (for the video)   R new round (host)</color></size>", _feedStyle);
 
         // names over the cats
         foreach (CatPlayer c in CatPlayer.All)
@@ -326,6 +326,12 @@ public class Match : NetworkBehaviour
             string col = ColorUtility.ToHtmlStringRGB(c.CatColor);
             GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), $"<color=#000000>{c.CatName}</color>", _nameStyle);
             GUI.Label(r, $"<color=#{col}>{c.CatName}</color>", _nameStyle);
+            if (c.Stunned.Value)
+            {
+                Rect s = new Rect(r.x, r.y - 18f, r.width, r.height);
+                GUI.Label(new Rect(s.x + 1, s.y + 1, s.width, s.height), "<color=#000000>STUNNED</color>", _nameStyle);
+                GUI.Label(s, "<color=#ffd34d>STUNNED</color>", _nameStyle);
+            }
         }
 
         if (Frozen)

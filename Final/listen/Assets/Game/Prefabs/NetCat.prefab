@@ -391,7 +391,7 @@ MonoBehaviour:
   firePoint: {fileID: 295631990237474385}
   maxRunSpeed: 6.5
   maxSpeed: 16
-  maxBurst: 1.5
+  maxBurst: 3
   throwCooldown: 0.5
   shurikenFx: {fileID: 6862522552041887568, guid: c54f3fccab374a24780eac6e26369aa7, type: 3}
   jumpSound: {fileID: 8300000, guid: 4fdbfa92c73d72347a61980cdb3469d3, type: 3}

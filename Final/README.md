@@ -69,6 +69,12 @@ type the server IP into *Server IP*, keep port `7770`, press **Join the server**
 
 Each player gets a cat. A third player can join the same way. A fourth player only watches.
 
+**We live in different places, so we used Tailscale.** Tailscale is a free program that puts our computers in
+one private network over the internet, as if they were on the same Wi-Fi. Every computer gets an address like
+`100.x.x.x` (the game's start box shows it as *(Tailscale)*). Everything above stays the same: you only type the
+server's `100.x.x.x` address instead of `192.168.x.x`. Windows often treats the Tailscale network as *Public*,
+so the firewall rule must also allow Public networks (our `Firewall_Allow.bat` adds a rule for UDP 7770).
+
 ## Part B: starting the listen server version (`listen/`)
 
 You need 2 computers (3 if you want 3 cats). There is no server program in this version.
@@ -101,6 +107,7 @@ Players sign in anonymously.
 | F9 | cheat 2: teleport onto the fish |
 | F10 | cheat 3: "+1 fish for me" |
 | R | restart the round (only the host can) |
+| M | sound on/off. The **Volume** slider is in the bottom right corner (it is saved) |
 
 ## Who decides what (authority)
 
@@ -169,7 +176,7 @@ does not wait for the server. The other players see the lagging cat a bit in the
 * **Listen:** the host is the judge **and** a player. The host can cheat (F10) and has no lag. When the host
   leaves, the match ends for everybody.
 * **Both (our own checks):** the server checks speed with a small saved-up budget so that honest players with
-  lag are not refused. That means a client can still "jump" up to about 1.5 m in one step without being caught.
+  lag are not refused. That means a client can still "jump" up to about 3 m in one step without being caught.
   The server also has no walls of its own: it trusts the client's physics against platforms, and it does not
   stop a stunned cat from walking (a stunned cat still cannot throw or take the fish).
 

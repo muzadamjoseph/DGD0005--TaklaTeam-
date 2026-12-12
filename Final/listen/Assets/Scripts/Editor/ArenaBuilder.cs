@@ -1,7 +1,8 @@
-// Builds the Arena scene and the two prefabs from the single player Gato art, so the scene can be
+﻿// Builds the Arena scene and the two prefabs from the single player Gato art, so the scene can be
 // rebuilt the same way every time (menu: Gato > Build Arena Scene). Also makes the Windows build.
 // Command line:  Unity -batchmode -quit -projectPath . -executeMethod ArenaBuilder.BuildAll -buildPath D:/GatoBuild
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using FishNet.Managing;
@@ -36,12 +37,13 @@ public static class ArenaBuilder
         GameObject camGo = new GameObject("Main Camera") { tag = "MainCamera" };
         Camera cam = camGo.AddComponent<Camera>();
         cam.orthographic = true;
-        cam.orthographicSize = 5f;
+        cam.orthographicSize = 6.5f;                   // ArenaCamera zooms out more if the window is narrow
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = new Color(0.05f, 0.05f, 0.07f);
         camGo.transform.position = new Vector3(0f, 0f, -10f);
         camGo.AddComponent<AudioListener>();
         cam.rect = new Rect(0f, 0f, 1f, 1f - ConnectionHud.BarHeight);   // the top bar is for the HUD, not the arena
+        camGo.AddComponent<ArenaCamera>();
 
         // a second camera that only paints the top bar dark (nothing else clears that part of the screen)
         GameObject barGo = new GameObject("Bar Camera");
@@ -55,7 +57,7 @@ public static class ArenaBuilder
         // background
         Sprite bg = FirstSprite(Gato + "Sprites/city/underground/underground_bg.png");
         GameObject bgGo = SpriteObject("Background", bg, Vector2.zero, -20);
-        FitTo(bgGo, bg, 19.5f, 10.4f);
+        FitTo(bgGo, bg, 26.4f, 13.6f);
         ColorUtility.TryParseHtmlString("#BEB8B2", out Color bgTint);
         bgGo.GetComponent<SpriteRenderer>().color = bgTint;
 
@@ -63,24 +65,36 @@ public static class ArenaBuilder
         Sprite block = FirstSprite(Gato + "Sprites/platform/platform.png");
         GameObject floor = new GameObject("Floor") { layer = ground };
         float bw = 1.6f;
-        for (float x = -9.6f + bw / 2f; x < 9.7f; x += bw * 0.56f)   // the stone fills only 57% of its picture, so step by that and they touch
+        for (float x = -12.6f + bw / 2f; x < 12.7f; x += bw * 0.56f)   // the stone fills only 57% of its picture, so step by that and they touch
         {
-            GameObject b = SpriteObject("Block", block, new Vector2(x, -4.4f), 0);
+            GameObject b = SpriteObject("Block", block, new Vector2(x, -5.9f), 0);
             FitTo(b, block, bw + 0.02f, -1f);
             b.transform.SetParent(floor.transform, true);
         }
         BoxCollider2D floorCol = floor.AddComponent<BoxCollider2D>();
-        floorCol.size = new Vector2(19.4f, TopOf(floor) - BottomOf(floor) - 0.15f);
+        floorCol.size = new Vector2(25.4f, TopOf(floor) - BottomOf(floor) - 0.15f);
         floorCol.offset = new Vector2(0f, (TopOf(floor) + BottomOf(floor)) / 2f - 0.07f);
         float floorTop = TopOf(floor) - 0.15f;
 
         // floating platforms (the hover platform sprite from the city level)
         Sprite fly = FirstSprite(Gato + "Sprites/platform/platformfly.png");
-        Vector2[] plats = { new Vector2(-5.6f, -1.6f), new Vector2(5.6f, -1.6f), new Vector2(0f, 0.5f), new Vector2(-6.2f, 2.5f), new Vector2(6.2f, 2.5f) };
+        // x and "floor" number: every floor is 1.8 m higher than the one below. A jump is about 2.5 m high,
+        // so each platform can be reached from the floor or from a platform one step lower.
+        const float Step = 1.8f;
+        Vector2[] plats =
+        {
+            new Vector2(-9.6f, 1), new Vector2(9.6f, 1),
+            new Vector2(-4.6f, 2), new Vector2(4.6f, 2),
+            new Vector2(-9.6f, 3), new Vector2(0f, 3), new Vector2(9.6f, 3),
+            new Vector2(-4.6f, 4), new Vector2(4.6f, 4),
+            new Vector2(0f, 5),
+        };
         GameObject platRoot = new GameObject("Platforms");
+        List<Vector2> platTops = new List<Vector2>();
         foreach (Vector2 p in plats)
         {
-            GameObject g = SpriteObject("Platform", fly, p, 0);
+            float top = floorTop + p.y * Step;
+            GameObject g = SpriteObject("Platform", fly, new Vector2(p.x, top), 0);
             FitTo(g, fly, 3.4f, -1f);
             g.layer = ground;
             BoxCollider2D c = g.AddComponent<BoxCollider2D>();
@@ -88,24 +102,31 @@ public static class ArenaBuilder
             Vector2 size = fly.bounds.size;
             c.size = new Vector2(size.x * 0.92f, size.y * 0.35f);
             c.offset = new Vector2(fly.bounds.center.x, fly.bounds.center.y + size.y * 0.12f);
+            // move it so that the top of the collider is exactly at "top"
+            float localTop = c.offset.y + c.size.y / 2f;
+            g.transform.position = new Vector3(p.x, top - localTop * g.transform.localScale.y, 0f);
             g.transform.SetParent(platRoot.transform, true);
+            platTops.Add(new Vector2(p.x, top));
         }
 
         // walls and ceiling: not "Ground", so you cannot jump off them
         GameObject walls = new GameObject("Walls");
-        AddWall(walls, new Vector2(-9.9f, 0f), new Vector2(1f, 14f));
-        AddWall(walls, new Vector2(9.9f, 0f), new Vector2(1f, 14f));
-        AddWall(walls, new Vector2(0f, 5.6f), new Vector2(21f, 1f));
+        AddWall(walls, new Vector2(-13.1f, 0f), new Vector2(1f, 16f));
+        AddWall(walls, new Vector2(13.1f, 0f), new Vector2(1f, 16f));
+        AddWall(walls, new Vector2(0f, 7.1f), new Vector2(27f, 1f));
 
         // spawn points and fish spots
         float onFloor = floorTop + 0.55f;
-        Transform[] spawns = Points("SpawnPoints", new Vector2(-7f, onFloor), new Vector2(7f, onFloor), new Vector2(0f, onFloor));
-        Transform[] spots = Points("FishSpots",
-            new Vector2(-7.5f, onFloor + 0.2f), new Vector2(-2.5f, onFloor + 0.2f), new Vector2(2.5f, onFloor + 0.2f), new Vector2(7.5f, onFloor + 0.2f),
-            new Vector2(-5.6f, -0.85f), new Vector2(5.6f, -0.85f), new Vector2(0f, 1.25f), new Vector2(-6.2f, 3.25f), new Vector2(6.2f, 3.25f));
+        Transform[] spawns = Points("SpawnPoints", new Vector2(-8f, onFloor), new Vector2(8f, onFloor), new Vector2(0f, onFloor));
+        List<Vector2> fishAt = new List<Vector2>
+        {
+            new Vector2(-10.5f, onFloor + 0.2f), new Vector2(-4f, onFloor + 0.2f), new Vector2(4f, onFloor + 0.2f), new Vector2(10.5f, onFloor + 0.2f),
+        };
+        foreach (Vector2 t in platTops) fishAt.Add(t + new Vector2(0f, 0.75f));
+        Transform[] spots = Points("FishSpots", fishAt.ToArray());
 
         Sprite fishSprite = FirstSprite(Gato + "Sprites/keys/holo1.png");
-        GameObject fish = SpriteObject("Fish", fishSprite, new Vector2(0f, 1.25f), 15);
+        GameObject fish = SpriteObject("Fish", fishSprite, Vector2.zero, 15);
         FitTo(fish, fishSprite, 0.95f, -1f);
         fish.SetActive(false);   // Match shows it once the server has put a fish somewhere
 
@@ -118,6 +139,8 @@ public static class ArenaBuilder
         utp.SetConnectionData("127.0.0.1", NetMode.DefaultPort, "0.0.0.0");
         utp.DisconnectTimeoutMS = 5000;   // a guest notices in 5 s (not 30) that the server is gone
         utp.HeartbeatTimeoutMS = 500;
+        utp.ConnectTimeoutMS = 1000;      // a wrong IP gives up after 10 s (not 60) and says so
+        utp.MaxConnectAttempts = 10;
         var sm = Need<FishNet.Managing.Server.ServerManager>(nmGo);
         SetField(sm, "_startOnHeadless", false);   // ServerBootstrap starts it (and only in the dedicated version)
         SetField(nm, "_spawnablePrefabs", AssetDatabase.LoadAssetAtPath<FishNet.Managing.Object.PrefabObjects>("Assets/DefaultPrefabObjects.asset"));
@@ -146,6 +169,7 @@ public static class ArenaBuilder
         SetField(match, "fishView", fish.transform);
         SetField(match, "spawnPoints", spawns);
         SetField(match, "fishSpots", spots);
+        SetField(match, "arena", new Rect(-12.8f, -7f, 25.6f, 14.5f));
         SetField(match, "sfx", sfx);
         SetField(match, "pickupSound", Clip("Game/Audio/pickup", Gato + "Sounds&Musics/item_collected.mp3"));
         SetField(match, "hitSound", Clip("Game/Audio/hit", Gato + "Sounds&Musics/door_entry_sound.mp3"));
@@ -156,7 +180,7 @@ public static class ArenaBuilder
         AudioSource m = music.AddComponent<AudioSource>();
         m.clip = Clip("Game/Audio/music", Gato + "Sounds&Musics/BLADE-Song.mp3");
         m.loop = true;
-        m.volume = 0.18f;
+        m.volume = 0.12f;
         m.playOnAwake = true;
 
         EditorSceneManager.SaveScene(scene, ScenePath);
@@ -341,6 +365,7 @@ public static class ArenaBuilder
         SerializedProperty p = so.FindProperty(field);
         if (p == null) throw new Exception($"{target.GetType().Name} has no field {field}");
         if (value is bool b) p.boolValue = b;
+        else if (value is Rect rect) p.rectValue = rect;
         else if (value is Transform[] arr)
         {
             p.arraySize = arr.Length;

@@ -42,7 +42,7 @@ public class CatPlayer : NetworkBehaviour
     [Header("Server checks")]
     [SerializeField] private float maxRunSpeed = 6.5f;     // a cat runs 5 m/s
     [SerializeField] private float maxSpeed = 16f;         // up and down: faster than any real jump or fall
-    [SerializeField] private float maxBurst = 1.5f;        // how much movement may be saved up for late packets
+    [SerializeField] private float maxBurst = 3f;          // how much movement may be saved up (late packets, a frame hitch with several physics steps)
     [SerializeField] private float throwCooldown = 0.5f;
 
     [Header("Look and sound")]
@@ -158,7 +158,7 @@ public class CatPlayer : NetworkBehaviour
 
         if (_grounded && Mathf.Abs(_x) > 0.1f && Time.time >= _nextStep)
         {
-            Play(footstepSound, 0.5f);
+            Play(footstepSound, 0.25f);
             _nextStep = Time.time + 0.35f;
         }
 
@@ -180,7 +180,7 @@ public class CatPlayer : NetworkBehaviour
         {
             vy = jumpForce;
             _jump = false;
-            Play(jumpSound, 0.8f);
+            Play(jumpSound, 0.45f);
         }
         _rb.linearVelocity = new Vector2(_x * moveSpeed, vy);
     }
@@ -247,6 +247,7 @@ public class CatPlayer : NetworkBehaviour
         if (why != null)
         {
             // refused: the server keeps the old position and puts the cat back on the owner's screen too
+            Debug.Log($"[Server] move check failed: d=({d.x:0.00},{d.y:0.00}) budget=({_budgetX:0.00},{_budgetY:0.00}) dt={dt:0.000} from={Pos.Value} to={p} host={IsHostStarted}");
             Refuse($"REFUSED: {why}", throttle: true);
             SnapBack(Owner, Pos.Value);
             return;
@@ -323,7 +324,7 @@ public class CatPlayer : NetworkBehaviour
 
     private void ShowShuriken(Vector2 from, float dir)
     {
-        Play(throwSound, 0.9f);
+        Play(throwSound, 0.55f);
         if (_animator != null && IsOwner) _animator.Play("Attack", -1, 0f);
         if (shurikenFx == null) return;
         GameObject fx = Instantiate(shurikenFx, from, Quaternion.identity);
