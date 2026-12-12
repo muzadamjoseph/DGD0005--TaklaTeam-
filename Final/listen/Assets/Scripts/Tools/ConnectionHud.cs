@@ -51,7 +51,7 @@ public class ConnectionHud : MonoBehaviour
         _port = NetMode.DefaultPort.ToString();
         _myIps = LocalIps();
         address = PlayerPrefs.GetString("ip", address);           // the last IP we joined, so nobody types it twice
-        AudioListener.volume = PlayerPrefs.GetFloat("volume", 0.5f);
+        AudioListener.volume = 1f;   // the music and effect knobs (GameAudio) do the volume now
     }
 
     private void OnDestroy()
@@ -70,8 +70,8 @@ public class ConnectionHud : MonoBehaviour
     private float _connectStart;
 
     private static string CouldNotConnect(string who) =>
-        $"Could not connect to {who}. Is the {(NetMode.Listen ? "host" : "server")} running? " +
-        "Is the IP right (Tailscale: 100.x.x.x)? Is Tailscale on? Did Windows Firewall allow the game?";
+        $"Can't reach {who}. Check the address, that the {(NetMode.Listen ? "host" : "server")} is running, " +
+        "Tailscale is on, and Firewall allows the game.";
 
     private void OnClientState(ClientConnectionStateArgs args)
     {
@@ -97,7 +97,7 @@ public class ConnectionHud : MonoBehaviour
     private void Update()
     {
         if (Input.GetKeyDown(KeyCode.F7)) ToggleLag();
-        if (Input.GetKeyDown(KeyCode.M)) SetVolume(AudioListener.volume > 0f ? 0f : 0.5f);
+        if (Input.GetKeyDown(KeyCode.M)) GameAudio.Muted = !GameAudio.Muted;
 
         // the transport does not always report a failed connect, so we give up ourselves after 12 s
         if (_connectingTo != "" && _clientState != LocalConnectionState.Started && Time.time - _connectStart > 12f)
@@ -112,12 +112,6 @@ public class ConnectionHud : MonoBehaviour
                 typeof(UnityTransport).GetMethod("ShutdownInternals", BindingFlags.NonPublic | BindingFlags.Instance)?.Invoke(utp, null);
             _clientState = LocalConnectionState.Stopped;   // back to the start box even if no event comes
         }
-    }
-
-    private static void SetVolume(float v)
-    {
-        AudioListener.volume = v;
-        PlayerPrefs.SetFloat("volume", v);
     }
 
     // ---------- start / stop ----------
@@ -175,7 +169,7 @@ public class ConnectionHud : MonoBehaviour
         var sim = _nm.TransportManager.LatencySimulator;
         sim.SetLatency((long)testLagMs);
         sim.SetEnabled(!sim.GetEnabled());
-        Flash(sim.GetEnabled() ? $"Lag test ON: +{testLagMs:0} ms on what this computer sends" : "Lag test OFF");
+        Flash(sim.GetEnabled() ? $"F7 LAG ON · +{testLagMs:0} ms outbound" : "F7 LAG OFF");
     }
 
     // ---------- Relay (listen version, bonus) ----------
@@ -200,117 +194,141 @@ public class ConnectionHud : MonoBehaviour
         finally { _relayBusy = false; }
     }
 
-    // ---------- drawing ----------
-    // Not connected: a lobby box in the middle. Connected: a thin bar on top (the camera leaves it free),
+    // ---------- drawing (layout and words from our design doc, 1280 x 720 virtual screen) ----------
+    // Not connected: the lobby panel in the middle. Connected: the top bar (the camera leaves it free),
     // so nothing covers the arena while we play. Match.cs draws the score in the same bar.
 
-    public const float BarHeight = 0.14f;   // part of the screen above the arena (the camera rect starts below it)
+    public const float BarHeight = 0.11f;         // part of the screen above the arena (the camera rect starts below it)
+    public const float BottomBarHeight = 0.06f;   // the key bar under the arena
 
     private void OnGUI()
     {
         if (_nm == null) return;
+        float w = UiSkin.Begin();
 
         bool bothStopped = _serverState == LocalConnectionState.Stopped && _clientState == LocalConnectionState.Stopped;
         bool isHost = _serverState == LocalConnectionState.Started && _clientState == LocalConnectionState.Started;
 
-        if (bothStopped || _relayBusy) Lobby();
+        if (bothStopped || _relayBusy) Lobby(w);
         else Bar(isHost);
 
-        VolumeSlider();
+        VolumeControls(w);
 
         if (Time.time < _flashUntil)
         {
-            Rect r = new Rect(0, Screen.height * (BarHeight + 0.05f), Screen.width, 40);
-            GUI.Label(new Rect(r.x + 2, r.y + 2, r.width, r.height), $"<color=#000000>{_flash}</color>", Center(22));
-            GUI.Label(r, $"<color=#ffcc55>{_flash}</color>", Center(22));
+            // one short message under the top bar: red-orange when the server said no
+            bool no = _flash.StartsWith("REFUSED");
+            GUIStyle st = UiSkin.Txt(UiSkin.I?.roboto, 17, TextAnchor.MiddleCenter);
+            float tw = Mathf.Max(400f, st.CalcSize(new GUIContent(_flash)).x + 48f);
+            Rect r = new Rect(w / 2f - tw / 2f, UiSkin.H * BarHeight + 14f, tw, 46f);
+            UiSkin.Panel(r, 0.92f);
+            UiSkin.Shadow(r, _flash, st, no ? UiSkin.Red : UiSkin.Gold, 1f);
         }
+        GUI.matrix = Matrix4x4.identity;
     }
 
-    private void Lobby()
+    private void Lobby(float w)
     {
-        GUILayout.BeginArea(new Rect(Screen.width / 2f - 190, Screen.height * 0.18f, 380, Screen.height * 0.8f));
-        GUILayout.BeginVertical(GUI.skin.box);
+        UiSkin k = UiSkin.I;
+        Rect box = new Rect(w / 2f - 260f, 52f, 520f, 600f);
+        UiSkin.Panel(box);
+        float x = box.x + 30f, cw = box.width - 60f, y = box.y + 24f;
+
         if (logo != null)
         {
-            Rect r = GUILayoutUtility.GetRect(360, 360f * logo.height / logo.width);
-            GUI.DrawTexture(r, logo, ScaleMode.ScaleToFit);
+            float lh = cw * logo.height / logo.width;
+            GUI.DrawTexture(new Rect(x, y, cw, lh), logo, ScaleMode.ScaleToFit);
+            y += lh + 4f;
         }
-        else GUILayout.Label("<b>GATO: FISH GRAB</b>", Center(26));
-        GUILayout.Label(NetMode.Listen ? "listen server version: one player is the host" : "dedicated server version: join the server program", Center(13));
-        GUILayout.Space(8);
+        else { UiSkin.Shadow(new Rect(x, y, cw, 40), "GATO: FISH GRAB", UiSkin.Txt(k?.anton, 30, TextAnchor.MiddleCenter), UiSkin.Gold); y += 44f; }
 
+        UiSkin.Shadow(new Rect(x, y, cw, 22), NetMode.Listen ? "LISTEN SERVER · one player hosts" : "DEDICATED SERVER · join the server",
+                      UiSkin.Txt(k?.oswald, 15, TextAnchor.MiddleCenter), UiSkin.Cyan, 1f);
+        y += 30f;
+
+        // what went wrong last time: the host or server is gone, or we never got in
+        string problem = "", detail = "";
         if (_hostLeft)
         {
-            GUILayout.Label(NetMode.Listen ? "<b>HOST LEFT</b>" : "<b>SERVER LOST</b>", Big());
-            GUILayout.Label(NetMode.Listen
-                ? "The host closed the game. The server was inside the host's game, so the match is gone for everybody."
-                : "The server program stopped. Start it again and join.", Wrap());
-            GUILayout.Space(6);
+            problem = NetMode.Listen ? "HOST LEFT" : "SERVER LOST";
+            detail = NetMode.Listen ? "Host closed the game. The match has ended." : "Server stopped. Start it again, then rejoin.";
         }
-        if (_connectFailed != "")
+        else if (_connectFailed != "") detail = _connectFailed;
+        if (detail != "")
         {
-            GUILayout.Label($"<color=#ff7766>{_connectFailed}</color>", Wrap());
-            GUILayout.Space(6);
+            Rect e = new Rect(x, y, cw, problem != "" ? 76f : 64f);
+            UiSkin.Panel(e, 0.95f);
+            if (problem != "") UiSkin.Shadow(new Rect(e.x, e.y + 8, e.width, 26), problem, UiSkin.Txt(k?.anton, 22, TextAnchor.MiddleCenter), UiSkin.Red);
+            UiSkin.Shadow(new Rect(e.x + 16, e.y + (problem != "" ? 34 : 8), e.width - 32, 34), detail, UiSkin.Txt(k?.roboto, 13, TextAnchor.MiddleCenter, true), UiSkin.Red, 1f);
+            y += e.height + 10f;
         }
 
-        if (_relayBusy) GUILayout.Label("Relay: asking Unity's servers...");
+        GUIStyle label = UiSkin.Txt(k?.oswald, 14);
+        GUIStyle field = new GUIStyle(GUI.skin.textField) { font = k?.roboto, fontSize = 16, alignment = TextAnchor.MiddleLeft };
+        if (_relayBusy)
+        {
+            UiSkin.Shadow(new Rect(x, y, cw, 30), "Relay: getting a link...", UiSkin.Txt(k?.roboto, 16, TextAnchor.MiddleCenter), UiSkin.Gold, 1f);
+            y += 40f;
+        }
         else
         {
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(NetMode.Listen ? "Host IP" : "Server IP", GUILayout.Width(70));
-            address = GUILayout.TextField(address);
-            GUILayout.Label("Port", GUILayout.Width(30));
-            _port = GUILayout.TextField(_port, 5, GUILayout.Width(50));
-            GUILayout.EndHorizontal();
+            UiSkin.Shadow(new Rect(x, y, 80, 30), NetMode.Listen ? "HOST IP" : "SERVER IP", label, UiSkin.Text, 1f);
+            address = GUI.TextField(new Rect(x + 84, y, cw - 84 - 100, 30), address, field);
+            UiSkin.Shadow(new Rect(x + cw - 92, y, 40, 30), "PORT", label, UiSkin.Text, 1f);
+            _port = GUI.TextField(new Rect(x + cw - 50, y, 50, 30), _port, 5, field);
+            y += 40f;
 
-            if (GUILayout.Button(NetMode.Listen ? "Join the host" : "Join the server", GUILayout.Height(30))) Join();
+            if (UiSkin.Button(new Rect(x, y, cw, 44), NetMode.Listen ? "JOIN HOST" : "JOIN SERVER", 18)) Join();
+            y += 52f;
 
             if (NetMode.Listen)
             {
-                GUILayout.Space(6);
-                if (GUILayout.Button("Start Host", GUILayout.Height(30))) StartHost();
-                GUILayout.Space(6);
-                if (GUILayout.Button("Host via Relay")) HostViaRelay();
-                GUILayout.BeginHorizontal();
-                _joinCode = GUILayout.TextField(_joinCode, 6, GUILayout.Width(110));
-                if (GUILayout.Button("Join via Relay")) JoinViaRelay();
-                GUILayout.EndHorizontal();
+                if (UiSkin.Button(new Rect(x, y, cw, 44), "HOST GAME", 18)) StartHost();
+                y += 52f;
+                if (UiSkin.Button(new Rect(x, y, cw, 36), "HOST VIA RELAY", 15)) HostViaRelay();
+                y += 42f;
+                _joinCode = GUI.TextField(new Rect(x, y, 150, 36), _joinCode, 6, field);
+                if (UiSkin.Button(new Rect(x + 158, y, cw - 158, 36), "JOIN VIA RELAY", 15)) JoinViaRelay();
+                y += 46f;
             }
 #if UNITY_EDITOR
-            else if (GUILayout.Button("Start Server (editor test only)")) StartServer(_nm, Port());
+            else
+            {
+                if (UiSkin.Button(new Rect(x, y, cw, 36), "START SERVER (EDITOR TEST)", 15)) StartServer(_nm, Port());
+                y += 46f;
+            }
 #endif
         }
-        GUILayout.Space(6);
-        GUILayout.Label($"This computer: {_myIps}", Wrap());
-        GUILayout.Label("<size=11>Same computer: 127.0.0.1. Other home: the Tailscale IP (100.x.x.x) of the " +
-                        (NetMode.Listen ? "host" : "server") + ".</size>", Wrap());
-        GUILayout.Label("A/D or arrows run, Space jump, E shuriken. First cat to 5 fish wins.", Wrap());
-        GUILayout.EndVertical();
-        GUILayout.EndArea();
+
+        GUIStyle small = UiSkin.Txt(k?.roboto, 13, TextAnchor.UpperCenter, true);
+        UiSkin.Shadow(new Rect(x, y + 4, cw, 36), $"Same machine: 127.0.0.1. Remote: use the {(NetMode.Listen ? "host" : "server")} Tailscale IP (100.x.x.x).", small, UiSkin.Text, 1f);
+        UiSkin.Shadow(new Rect(x, y + 40, cw, 20), $"First to {Match.TargetFish} fish wins.", small, UiSkin.Gold, 1f);
+        UiSkin.Shadow(new Rect(x, box.yMax - 40, cw, 20), $"This machine: {_myIps}", UiSkin.Txt(k?.roboto, 13, TextAnchor.MiddleCenter), UiSkin.Text, 1f);
     }
 
     private void Bar(bool isHost)
     {
-        float h = Screen.height * BarHeight;
-        GUILayout.BeginArea(new Rect(8, 4, 300, h - 4));
-        GUILayout.BeginHorizontal();
-        GUILayout.Label($"<b>GATO</b> <size=11>{(NetMode.Listen ? (isHost ? "listen, I am the HOST" : "listen, guest") : "dedicated")}</size>", Rich());
-        if (isHost) { if (GUILayout.Button("Stop Host", GUILayout.Width(80))) StopHost(); }
-        else if (_clientState != LocalConnectionState.Stopped) { if (GUILayout.Button("Leave", GUILayout.Width(60))) Leave(); }
-        else if (GUILayout.Button("Stop Server", GUILayout.Width(90))) _nm.ServerManager.StopConnection(true);
-        GUILayout.EndHorizontal();
+        UiSkin k = UiSkin.I;
+        string mode = NetMode.Listen ? (isHost ? "LISTEN · HOST" : "LISTEN · GUEST") : "DEDICATED";
+        UiSkin.Shadow(new Rect(10, 6, 170, 22), $"GATO  <color=#{UiSkin.Rgb(UiSkin.Dim)}>{mode}</color>", UiSkin.Txt(k?.oswald, 14), UiSkin.Text, 1f);
+        if (isHost) { if (UiSkin.Button(new Rect(176, 3, 84, 28), "STOP HOST", 12)) StopHost(); }
+        else if (_clientState != LocalConnectionState.Stopped) { if (UiSkin.Button(new Rect(176, 3, 70, 28), "LEAVE", 12)) Leave(); }
+        else if (UiSkin.Button(new Rect(176, 3, 96, 28), "STOP SERVER", 12)) _nm.ServerManager.StopConnection(true);
 
         if (_clientState == LocalConnectionState.Starting && _connectingTo != "")
-            GUILayout.Label($"<color=#ffcc55>Connecting to {_connectingTo} ...</color>", Rich());
+            UiSkin.Shadow(new Rect(10, 32, 240, 22), $"Connecting: {_connectingTo} ...", UiSkin.Txt(k?.roboto, 13), UiSkin.Gold, 1f);
         if (_clientState == LocalConnectionState.Started)
         {
             long rtt = _nm.TimeManager.RoundTripTime;
-            string c = rtt >= 120 ? "#ff7766" : rtt >= 60 ? "#ffcc55" : "#88ee88";
-            GUILayout.Label($"<b><color={c}>RTT {rtt} ms</color></b>   lag test (F7): {(LagOn ? $"<color=#ff7766>ON +{testLagMs:0} ms</color>" : "off")}", Rich());
+            Color c = rtt >= 120 ? UiSkin.Red : rtt >= 60 ? UiSkin.Gold : UiSkin.Hex("#88EE88");
+            UiSkin.Shadow(new Rect(10, 32, 120, 26), $"RTT {rtt} ms", UiSkin.Txt(k?.digits, 20), c, 1f);
+            UiSkin.Shadow(new Rect(132, 34, 120, 22), LagOn ? $"F7 LAG: ON +{testLagMs:0} ms" : "F7 LAG: OFF", UiSkin.Txt(k?.oswald, 12), LagOn ? UiSkin.Red : UiSkin.Dim, 1f);
         }
         if (_serverState == LocalConnectionState.Started)
-            GUILayout.Label(_relayCode != "" ? $"<b>JOIN CODE: {_relayCode}</b>" : $"<size=11>server: {_nm.ServerManager.Clients.Count} client(s), {_myIps}:{Port()}</size>", Rich());
-        GUILayout.EndArea();
+        {
+            string text = _relayCode != "" ? $"JOIN CODE: {_relayCode}" : $"SERVER · {_nm.ServerManager.Clients.Count} CLIENT(S) · {_myIps.Split(',')[0]}:{Port()}";
+            UiSkin.Shadow(new Rect(10, 57, 250, 22), text, UiSkin.Txt(_relayCode != "" ? k?.digits : k?.roboto, _relayCode != "" ? 18 : 11), _relayCode != "" ? UiSkin.Cyan : UiSkin.Dim, 1f);
+        }
     }
 
     private static string LocalIps()
@@ -331,24 +349,18 @@ public class ConnectionHud : MonoBehaviour
         catch (Exception) { return "?"; }
     }
 
-    // bottom right corner, always there: the sound was too loud for some of us
-    private void VolumeSlider()
+    // bottom right, always there: music and effects have their own knob, M mutes both
+    private void VolumeControls(float w)
     {
-        Rect r = new Rect(Screen.width - 230, Screen.height - 26, 222, 22);
-        GUI.Label(new Rect(r.x, r.y, 90, r.height), $"<size=12>Volume {AudioListener.volume * 100f:0}%</size>", Rich());
-        float v = GUI.HorizontalSlider(new Rect(r.x + 92, r.y + 6, 100, r.height), AudioListener.volume, 0f, 1f);
-        if (!Mathf.Approximately(v, AudioListener.volume)) SetVolume(v);
-        GUI.Label(new Rect(r.x + 198, r.y, 30, r.height), "<size=11>M</size>", Rich());
-    }
-
-    private static GUIStyle Rich() => new GUIStyle(GUI.skin.label) { richText = true };
-    public static GUIStyle Center(int size) => new GUIStyle(GUI.skin.label) { richText = true, alignment = TextAnchor.MiddleCenter, fontSize = size, wordWrap = true };
-    private static GUIStyle Wrap() => new GUIStyle(GUI.skin.label) { richText = true, wordWrap = true };
-
-    private static GUIStyle Big()
-    {
-        GUIStyle s = new GUIStyle(GUI.skin.label) { richText = true, fontSize = 26 };
-        s.normal.textColor = new Color(1f, 0.8f, 0.33f);
-        return s;
+        UiSkin k = UiSkin.I;
+        float y = UiSkin.H - UiSkin.H * BottomBarHeight + 3f;
+        GUIStyle lab = UiSkin.Txt(k?.oswald, 11);
+        string muted = GameAudio.Muted ? "  MUTED" : "";
+        UiSkin.Shadow(new Rect(w - 222, y, 100, 18), $"MUSIC {GameAudio.MusicSetting * 100f:0}%{muted}", lab, GameAudio.Muted ? UiSkin.Red : UiSkin.Text, 1f);
+        float m = GUI.HorizontalSlider(new Rect(w - 112, y + 5, 100, 12), GameAudio.MusicSetting, 0f, 1f);
+        if (m != GameAudio.MusicSetting) GameAudio.MusicSetting = m;   // saved only when it moved
+        UiSkin.Shadow(new Rect(w - 222, y + 19, 100, 18), $"SFX {GameAudio.SfxSetting * 100f:0}%{muted}", lab, GameAudio.Muted ? UiSkin.Red : UiSkin.Text, 1f);
+        float e = GUI.HorizontalSlider(new Rect(w - 112, y + 24, 100, 12), GameAudio.SfxSetting, 0f, 1f);
+        if (e != GameAudio.SfxSetting) GameAudio.SfxSetting = e;
     }
 }

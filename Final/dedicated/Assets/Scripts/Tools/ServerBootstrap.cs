@@ -15,6 +15,8 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using FishNet.Managing;
 using UnityEngine;
 
@@ -36,8 +38,56 @@ public class ServerBootstrap : MonoBehaviour
         // through FishNet: its ServerManager sets the frame rate again when the server starts
         if (Application.isBatchMode) nm.ServerManager.SetFrameRate((ushort)headlessTargetFrameRate);
 
+        // a server has nobody listening: no music, no sound effects
+        AudioListener.pause = true;
+
         if (!nm.ServerManager.Started) ConnectionHud.StartServer(nm, port);
-        Debug.Log($"[Server] Auto-started ({reason}) on UDP port {port}.");
+        UnityEngine.Debug.Log($"[Server] Auto-started ({reason}) on UDP port {port}.");
+
+        // StartServer.bat runs us inside a black window. Closing that window kills the window only,
+        // a windowless server would keep running in the background. So: when the window's program is gone, quit too.
+        _parent = ParentProcessId();
+        // only when StartServer.bat (a cmd window) started us: closing that window then stops the server too.
+        // Started any other way (a terminal, a shortcut) the server runs until it is stopped by hand.
+        if (_parent > 0 && Application.isBatchMode && ParentIsCmd()) InvokeRepeating(nameof(QuitIfParentGone), 2f, 1f);
+    }
+
+    private int _parent;
+
+    private bool ParentIsCmd()
+    {
+        try { return Process.GetProcessById(_parent).ProcessName.Equals("cmd", StringComparison.OrdinalIgnoreCase); }
+        catch (Exception) { return false; }
+    }
+
+    private void QuitIfParentGone()
+    {
+        bool gone;
+        try { gone = Process.GetProcessById(_parent).HasExited; }
+        catch (Exception) { gone = true; }          // no process with that id any more
+        if (!gone) return;
+        UnityEngine.Debug.Log("[Server] The server window was closed, stopping.");
+        Application.Quit();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BasicInfo { public IntPtr ExitStatus, Peb, Affinity, Priority, Pid, ParentPid; }
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr process, int infoClass, ref BasicInfo info, int size, out int returned);
+
+    private static int ParentProcessId()
+    {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        try
+        {
+            BasicInfo info = new BasicInfo();
+            if (NtQueryInformationProcess(Process.GetCurrentProcess().Handle, 0, ref info, Marshal.SizeOf(info), out _) == 0)
+                return info.ParentPid.ToInt32();
+        }
+        catch (Exception) { }
+#endif
+        return 0;
     }
 
     private static string WhyAmIAServer()

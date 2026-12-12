@@ -23,6 +23,8 @@ public class Match : NetworkBehaviour
     public const float ShurikenSpeed = 13f;
     public const float ShurikenRange = 11f;
     public const int TargetFish = 5;
+    public const string Grabbed = "grabbed a fish";
+    public const float NextRoundDelay = 5f;
 
     public readonly SyncVar<Vector2> FishPos = new SyncVar<Vector2>();
     public readonly SyncVar<bool> FishOn = new SyncVar<bool>(false);
@@ -40,16 +42,19 @@ public class Match : NetworkBehaviour
 
     [Header("Sound")]
     [SerializeField] private AudioSource sfx;
-    [SerializeField] private AudioClip pickupSound, hitSound, refusedSound, winSound;
+    [SerializeField] private AudioClip pickupSound, hitSound, refusedSound, winSound, roundSound;
 
     private class FlyingShuriken { public CatPlayer Thrower; public Vector2 Pos; public float Dir; public float Left; }
     private readonly List<FlyingShuriken> _flying = new List<FlyingShuriken>();
     private int _lastSpot = -1;
     private Vector3 _fishBase;
 
+    private float _wonAt;   // this computer's clock when the winner was shown, for the "next round in" count
+
     private void Awake()
     {
         Instance = this;
+        Winner.OnChange += (prev, next, asServer) => { if (!string.IsNullOrEmpty(next)) _wonAt = Time.time; };
     }
 
     private void OnDestroy()
@@ -65,7 +70,7 @@ public class Match : NetworkBehaviour
     {
         SceneManager.OnClientLoadedStartScenes += OnClientLoaded;
         Feed.Clear();
-        Announce("Server started. Waiting for cats.");
+        Announce("Arena live. Waiting for cats.");
         ServerNextFish();
     }
 
@@ -91,7 +96,7 @@ public class Match : NetworkBehaviour
         int slot = FreeSlot();
         if (slot < 0)
         {
-            Announce($"Client {conn.ClientId} is watching (arena full: {NetMode.MaxCats} cats)");
+            Announce($"Client {conn.ClientId} watching. Arena full ({NetMode.MaxCats} cats).");
             return;
         }
 
@@ -101,7 +106,7 @@ public class Match : NetworkBehaviour
         cp.Slot.Value = slot;
         cp.Pos.Value = at;
         ServerManager.Spawn(cat, conn);
-        Announce($"{CatPlayer.Names[slot]} joined (client {conn.ClientId})");
+        Announce($"{CatPlayer.Names[slot]} joined. Client {conn.ClientId}.");
     }
 
     private static int FreeSlot()
@@ -125,7 +130,13 @@ public class Match : NetworkBehaviour
         {
             if (i == _lastSpot) continue;
             bool near = false;
-            foreach (CatPlayer c in CatPlayer.All) if (Vector2.Distance(c.Pos.Value, fishSpots[i].position) < 3.5f) near = true;   // further than the 3 m budget: F9 onto a new fish is always caught
+            // the move check counts each axis on its own (3 m sideways, 6 m up or down saved up),
+            // so a spot is "near" when it is inside both: then F9 onto a new fish is always caught
+            foreach (CatPlayer c in CatPlayer.All)
+            {
+                Vector2 d = (Vector2)fishSpots[i].position - c.Pos.Value;
+                if (Mathf.Abs(d.x) < 3.5f && Mathf.Abs(d.y) < 6.5f) near = true;
+            }
             if (!near) ok.Add(i);
         }
         if (ok.Count == 0) for (int i = 0; i < fishSpots.Length; i++) if (i != _lastSpot) ok.Add(i);
@@ -149,7 +160,7 @@ public class Match : NetworkBehaviour
         cat.Fish.Value++;
         Announce($"{cat.CatName} {how}: {cat.Fish.Value}/{TargetFish}");
 
-        if (FishOn.Value && how == "took the fish")
+        if (FishOn.Value && how == Grabbed)
         {
             FishOn.Value = false;
             RpcPickup(FishPos.Value);
@@ -161,16 +172,16 @@ public class Match : NetworkBehaviour
             Winner.Value = cat.CatName;
             FishOn.Value = false;
             _flying.Clear();
-            Announce($"{cat.CatName} WINS round {Round.Value}!");
+            Announce($"{cat.CatName} takes round {Round.Value}");
             RpcWin();
-            StartCoroutine(NewRoundLater(5f));
+            StartCoroutine(NewRoundLater(NextRoundDelay));
         }
     }
 
     private IEnumerator NewRoundLater(float seconds)
     {
         yield return new WaitForSeconds(seconds);
-        ServerNewRound("new round");
+        ServerNewRound("fresh round");
     }
 
     /// Server only.
@@ -187,6 +198,7 @@ public class Match : NetworkBehaviour
             if (c.Slot.Value >= 0) c.ServerPlaceAt(spawnPoints[c.Slot.Value].position);
         }
         Announce($"Round {Round.Value}: {why}");
+        RpcRound();
         ServerNextFish();
     }
 
@@ -212,7 +224,7 @@ public class Match : NetworkBehaviour
                 if (c.Stunned.Value || c.Slot.Value < 0) continue;
                 if (Vector2.Distance(c.Center, FishPos.Value) <= PickupRadius)
                 {
-                    ServerAward(c, "took the fish");
+                    ServerAward(c, Grabbed);
                     break;
                 }
             }
@@ -228,14 +240,14 @@ public class Match : NetworkBehaviour
 
             CatPlayer hit = null;
             foreach (CatPlayer c in CatPlayer.All)
-                if (c != s.Thrower && !c.Stunned.Value && Vector2.Distance(c.Center, s.Pos) <= HitRadius) hit = c;
+                if (c != s.Thrower && c.CanBeHit && Vector2.Distance(c.Center, s.Pos) <= HitRadius) hit = c;
 
             if (hit != null)
             {
-                hit.ServerStun(1.2f);
+                hit.ServerStun();
                 string lost = "";
-                if (hit.Fish.Value > 0) { hit.Fish.Value--; lost = $" ({hit.CatName} loses 1 fish)"; }
-                Announce($"{s.Thrower.CatName} hit {hit.CatName}{lost}");
+                if (hit.Fish.Value > 0) { hit.Fish.Value--; lost = $" ({hit.CatName} drops 1 fish)"; }
+                Announce($"{s.Thrower.CatName} tagged {hit.CatName}{lost}");
                 RpcHit(hit);
                 _flying.RemoveAt(i);
             }
@@ -252,13 +264,16 @@ public class Match : NetworkBehaviour
     // ---------------- effects (events, not state) ----------------
 
     [ObserversRpc]
-    private void RpcPickup(Vector2 at) => PlaySfx(pickupSound, 0.6f);
+    private void RpcPickup(Vector2 at) => PlaySfx(pickupSound, 0.55f);
+
+    [ObserversRpc]
+    private void RpcRound() => PlaySfx(roundSound, 0.55f);
 
     [ObserversRpc]
     private void RpcHit(CatPlayer victim)
     {
         PlaySfx(hitSound, 0.6f);
-        if (victim != null && victim.IsOwner) Flash("You were hit! Stunned for 1.2 s, and you lost a fish if you had one");
+        if (victim != null && victim.IsOwner) Flash($"Tagged! Stunned for {CatPlayer.StunTime:0.0} s. Fish dropped if carried.");
     }
 
     [ObserversRpc]
@@ -266,12 +281,12 @@ public class Match : NetworkBehaviour
 
     private void PlaySfx(AudioClip clip, float volume)
     {
-        if (sfx != null && clip != null) sfx.PlayOneShot(clip, volume);
+        if (sfx != null && clip != null) sfx.PlayOneShot(clip, volume * GameAudio.Sfx);
     }
 
     public static void PlayRefused()
     {
-        if (Instance != null) Instance.PlaySfx(Instance.refusedSound, 0.5f);
+        if (Instance != null) Instance.PlaySfx(Instance.refusedSound, 0.48f);
     }
 
     // ---------------- text ----------------
@@ -287,58 +302,110 @@ public class Match : NetworkBehaviour
         while (Instance.Feed.Count > 6) Instance.Feed.RemoveAt(0);
     }
 
-    private GUIStyle _nameStyle, _bannerStyle, _feedStyle;
+    // ---------------- drawing (layout and words from our design doc, 1280 x 720 virtual screen) ----------------
 
     private void OnGUI()
     {
         if (!IsClientInitialized) return;
         Camera cam = Camera.main;
         if (cam == null) return;
+        UiSkin k = UiSkin.I;
+        float w = UiSkin.Begin();
+        float barH = UiSkin.H * ConnectionHud.BarHeight;
 
-        if (_nameStyle == null)
-        {
-            _nameStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 15, fontStyle = FontStyle.Bold, richText = true };
-            _bannerStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 46, fontStyle = FontStyle.Bold, richText = true };
-            _feedStyle = new GUIStyle(GUI.skin.label) { richText = true, wordWrap = false, clipping = TextClipping.Clip };
-        }
-
-        // score in the middle of the top bar, the server's last messages on the right of it
-        float barH = Screen.height * ConnectionHud.BarHeight;
-        StringBuilder score = new StringBuilder($"<size=12>ROUND {Round.Value} - first to {TargetFish} fish</size>\n");
+        // top bar, middle: round and the three scores
+        UiSkin.Shadow(new Rect(250, 6, w - 630, 22), $"ROUND {Round.Value} · FIRST TO {TargetFish}", UiSkin.Txt(k?.oswald, 15, TextAnchor.MiddleCenter), UiSkin.Gold, 1f);
+        StringBuilder score = new StringBuilder();
         foreach (CatPlayer c in CatPlayer.All)
             if (c.Slot.Value >= 0)
-                score.Append($"<color=#{ColorUtility.ToHtmlStringRGB(c.CatColor)}><b>{c.CatName} {c.Fish.Value}</b></color>{(c.IsOwner ? "<size=11> (you)</size>" : "")}    ");
-        GUI.Label(new Rect(Screen.width * 0.3f, 2, Screen.width * 0.4f, barH), score.ToString(), ConnectionHud.Center(20));
+                score.Append($"<color=#{UiSkin.Rgb(c.CatColor)}>{c.CatName.ToUpper()} {c.Fish.Value}{(c.IsOwner ? " (YOU)" : "")}</color>      ");
+        UiSkin.Shadow(new Rect(250, 30, w - 630, barH - 36), score.ToString().TrimEnd(), UiSkin.Txt(k?.digits, 24, TextAnchor.MiddleCenter), Color.white);
 
-        StringBuilder feed = new StringBuilder("<size=12><i>server:</i>");
-        for (int i = Mathf.Max(0, Feed.Count - 3); i < Feed.Count; i++) feed.Append("\n").Append(Feed[i]);
-        feed.Append("</size>");
-        GUI.Label(new Rect(Screen.width * 0.71f, 2, Screen.width * 0.29f - 6, barH), feed.ToString(), _feedStyle);
+        // top bar, right: the arena feed (the server's last three lines)
+        float fx = w - 372;
+        UiSkin.Shadow(new Rect(fx, 4, 360, 18), "ARENA FEED", UiSkin.Txt(k?.oswald, 12), UiSkin.Cyan, 1f);
+        GUIStyle feedStyle = UiSkin.Txt(k?.roboto, 13);
+        int first = Mathf.Max(0, Feed.Count - 3);
+        for (int i = first; i < Feed.Count; i++)
+            UiSkin.Shadow(new Rect(fx, 22 + (i - first) * 17, 368, 18), Feed[i], feedStyle, i == Feed.Count - 1 ? UiSkin.Text : UiSkin.Dim, 1f);
 
-        GUI.Label(new Rect(8, Screen.height - 24, Screen.width - 250, 22), "<size=13><b>A/D or arrows</b> run   <b>Space</b> jump   <b>E</b> shuriken   <color=#aaaaaa>|  F7 lag test   F8 / F9 / F10 cheats (for the video)   R new round (host)</color></size>", _feedStyle);
-
-        // names over the cats
+        // over every cat: its name, and STUNNED / SAFE
+        GUIStyle nameStyle = UiSkin.Txt(k?.oswald, 15, TextAnchor.MiddleCenter);
+        GUIStyle tagStyle = UiSkin.Txt(k?.bangers, 16, TextAnchor.MiddleCenter);
         foreach (CatPlayer c in CatPlayer.All)
         {
             if (c.Slot.Value < 0) continue;
-            Vector3 sp = cam.WorldToScreenPoint(c.transform.position + new Vector3(0f, 0.85f, 0f));
-            Rect r = new Rect(sp.x - 80f, Screen.height - sp.y - 12f, 160f, 24f);
-            string col = ColorUtility.ToHtmlStringRGB(c.CatColor);
-            GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), $"<color=#000000>{c.CatName}</color>", _nameStyle);
-            GUI.Label(r, $"<color=#{col}>{c.CatName}</color>", _nameStyle);
+            Vector2 p = UiSkin.FromScreen(cam.WorldToScreenPoint(c.transform.position + new Vector3(0f, 0.85f, 0f)));
+            UiSkin.Shadow(new Rect(p.x - 56, p.y - 13, 112, 26), c.CatName.ToUpper(), nameStyle, c.CatColor, 1f);
             if (c.Stunned.Value)
             {
-                Rect s = new Rect(r.x, r.y - 18f, r.width, r.height);
-                GUI.Label(new Rect(s.x + 1, s.y + 1, s.width, s.height), "<color=#000000>STUNNED</color>", _nameStyle);
-                GUI.Label(s, "<color=#ffd34d>STUNNED</color>", _nameStyle);
+                float since = Time.time - c.StunStartedAt;
+                if (since < 0.35f && k != null && k.hitburst != null)
+                {
+                    Vector2 m = UiSkin.FromScreen(cam.WorldToScreenPoint(c.transform.position));
+                    float sz = Mathf.Lerp(56f, 96f, since / 0.35f);
+                    Color old = GUI.color;
+                    GUI.color = new Color(1f, 1f, 1f, 1f - since / 0.35f);
+                    GUI.DrawTexture(new Rect(m.x - sz / 2f, m.y - sz / 2f, sz, sz), k.hitburst);
+                    GUI.color = old;
+                }
+                UiSkin.Shadow(new Rect(p.x - 56, p.y - 34, 112, 24), "STUNNED", tagStyle, UiSkin.Gold, 1f);
             }
+            else if (c.Shielded.Value && Time.time - c.ShieldStartedAt < 0.8f)
+                UiSkin.Shadow(new Rect(p.x - 56, p.y - 34, 112, 24), "SAFE", tagStyle, UiSkin.Cyan, 1f);
         }
 
+        // the winner: a banner in the winner's colour and a count down to the next round
         if (Frozen)
         {
-            Rect b = new Rect(0, Screen.height * 0.3f, Screen.width, 80f);
-            GUI.Label(new Rect(b.x + 3, b.y + 3, b.width, b.height), $"<color=#000000>{Winner.Value} WINS!</color>", _bannerStyle);
-            GUI.Label(b, $"<color=#ffd34d>{Winner.Value} WINS!</color>", _bannerStyle);
+            Color wc = Color.white;
+            foreach (CatPlayer c in CatPlayer.All) if (c.CatName == Winner.Value) wc = c.CatColor;
+            Rect b = new Rect(w / 2f - 260, 190, 520, 124);
+            UiSkin.Banner(b, Color.Lerp(Color.white, wc, 0.45f));
+            UiSkin.Shadow(new Rect(b.x, b.y + 14, b.width, 64), $"{Winner.Value.ToUpper()} TAKES THE ROUND", UiSkin.Txt(k?.anton, 36, TextAnchor.MiddleCenter), wc, 3f);
+            int left = Mathf.Max(1, Mathf.CeilToInt(NextRoundDelay - (Time.time - _wonAt)));
+            UiSkin.Shadow(new Rect(b.x, b.y + 76, b.width, 26), $"NEXT ROUND IN {left}", UiSkin.Txt(k?.oswald, 16, TextAnchor.MiddleCenter), UiSkin.Text, 1f);
         }
+
+        KeyBar(w);
+        GUI.matrix = Matrix4x4.identity;
+    }
+
+    // bottom bar: the normal keys on the left, the keys for the video in grey, the shuriken cool down next to E
+    private void KeyBar(float w)
+    {
+        float y = UiSkin.H - UiSkin.H * ConnectionHud.BottomBarHeight / 2f;
+        float x = 12f;
+        x = UiSkin.KeyHint(x, y, "A/D", "RUN");
+        x = UiSkin.KeyHint(x, y, "SPACE", "JUMP");
+        x = UiSkin.KeyHint(x, y, "E", "SHURIKEN") - 10f;
+
+        CatPlayer me = CatPlayer.Local;
+        if (me != null)
+        {
+            Rect t = new Rect(x, y - 12, 86, 24);
+            UiSkin.Trough(t);
+            float left = me.ThrowReadyIn;
+            float fill = left > 0f ? 1f - left / me.ThrowCooldown : 1f;
+            if (Event.current.type == EventType.Repaint)
+            {
+                Color old = GUI.color;
+                GUI.color = left > 0f ? Color.Lerp(UiSkin.Gold, UiSkin.Cyan, fill) : UiSkin.Cyan;
+                GUI.DrawTexture(new Rect(t.x + 4, t.y + 6, (t.width - 8) * fill, t.height - 12), Texture2D.whiteTexture);
+                GUI.color = old;
+            }
+            UiSkin.Shadow(t, left > 0f ? "RECHARGING" : "READY", UiSkin.Txt(UiSkin.I?.bangers, 13, TextAnchor.MiddleCenter), left > 0f ? UiSkin.Text : Color.white, 1f);
+            x += 104f;
+        }
+        x = UiSkin.KeyHint(x, y, "M", "MUTE");
+
+        x += 14f;
+        UiSkin.Shadow(new Rect(x, y - 10, 80, 20), "TEST KEYS", UiSkin.Txt(UiSkin.I?.oswald, 11), UiSkin.Gold, 1f);
+        x += 64f;
+        x = UiSkin.KeyHint(x, y, "F7", "LAG", true);
+        x = UiSkin.KeyHint(x, y, "F8", "CLAIM", true);
+        x = UiSkin.KeyHint(x, y, "F9", "BLINK", true);
+        x = UiSkin.KeyHint(x, y, "F10", "+FISH", true);
+        UiSkin.KeyHint(x, y, "R", "RESET (HOST)", true);
     }
 }

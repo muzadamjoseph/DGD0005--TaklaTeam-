@@ -42,10 +42,11 @@ public static class ArenaBuilder
         cam.backgroundColor = new Color(0.05f, 0.05f, 0.07f);
         camGo.transform.position = new Vector3(0f, 0f, -10f);
         camGo.AddComponent<AudioListener>();
-        cam.rect = new Rect(0f, 0f, 1f, 1f - ConnectionHud.BarHeight);   // the top bar is for the HUD, not the arena
+        // the top bar and the key bar at the bottom are for the HUD, not the arena
+        cam.rect = new Rect(0f, ConnectionHud.BottomBarHeight, 1f, 1f - ConnectionHud.BarHeight - ConnectionHud.BottomBarHeight);
         camGo.AddComponent<ArenaCamera>();
 
-        // a second camera that only paints the top bar dark (nothing else clears that part of the screen)
+        // a second camera that only paints the two bars dark (nothing else clears those parts of the screen)
         GameObject barGo = new GameObject("Bar Camera");
         Camera bar = barGo.AddComponent<Camera>();
         bar.depth = cam.depth - 1;
@@ -71,10 +72,12 @@ public static class ArenaBuilder
             FitTo(b, block, bw + 0.02f, -1f);
             b.transform.SetParent(floor.transform, true);
         }
+        // the stone starts 301 px below the top of its 1024 px picture (the rest is see-through)
+        float stoneTop = TopOf(floor) - (TopOf(floor) - BottomOf(floor)) * 301f / 1024f;
         BoxCollider2D floorCol = floor.AddComponent<BoxCollider2D>();
-        floorCol.size = new Vector2(25.4f, TopOf(floor) - BottomOf(floor) - 0.15f);
-        floorCol.offset = new Vector2(0f, (TopOf(floor) + BottomOf(floor)) / 2f - 0.07f);
-        float floorTop = TopOf(floor) - 0.15f;
+        floorCol.size = new Vector2(25.4f, stoneTop - BottomOf(floor));
+        floorCol.offset = new Vector2(0f, (stoneTop + BottomOf(floor)) / 2f);
+        float floorTop = stoneTop;
 
         // floating platforms (the hover platform sprite from the city level)
         Sprite fly = FirstSprite(Gato + "Sprites/platform/platformfly.png");
@@ -98,10 +101,17 @@ public static class ArenaBuilder
             FitTo(g, fly, 3.4f, -1f);
             g.layer = ground;
             BoxCollider2D c = g.AddComponent<BoxCollider2D>();
-            // only the top part of the sprite is solid, so the cat stands on the platform and not on the glow
+            // only the metal top of the picture is solid (its sides slope in, the glow below is air)
             Vector2 size = fly.bounds.size;
-            c.size = new Vector2(size.x * 0.92f, size.y * 0.35f);
-            c.offset = new Vector2(fly.bounds.center.x, fly.bounds.center.y + size.y * 0.12f);
+            c.size = new Vector2(size.x * 0.88f, size.y * 0.3f);
+            c.offset = new Vector2(fly.bounds.center.x, fly.bounds.max.y - size.y * 0.03f - c.size.y / 2f);
+            // one-way: from below you jump through it (no head bump), from above you stand on it
+            c.usedByEffector = true;
+            PlatformEffector2D eff = g.AddComponent<PlatformEffector2D>();
+            eff.useOneWay = true;
+            eff.surfaceArc = 160f;
+            eff.useSideFriction = false;
+            eff.useSideBounce = false;
             // move it so that the top of the collider is exactly at "top"
             float localTop = c.offset.y + c.size.y / 2f;
             g.transform.position = new Vector3(p.x, top - localTop * g.transform.localScale.y, 0f);
@@ -159,6 +169,22 @@ public static class ArenaBuilder
         Texture2D logo = AssetDatabase.LoadAssetAtPath<Texture2D>(Out + "UI/logo.png");
         if (logo != null) SetField(hud, "logo", logo);
 
+        // fonts and frames of all the screens (the art and the list of fonts come from our design doc)
+        UiSkin skin = nmGo.AddComponent<UiSkin>();
+        const string Fonts = "Assets/TextMesh Pro/Examples & Extras/Fonts/";
+        skin.anton = AssetDatabase.LoadAssetAtPath<Font>(Fonts + "Anton.ttf");
+        skin.bangers = AssetDatabase.LoadAssetAtPath<Font>(Fonts + "Bangers.ttf");
+        skin.digits = AssetDatabase.LoadAssetAtPath<Font>(Fonts + "Electronic Highway Sign.TTF");
+        skin.oswald = AssetDatabase.LoadAssetAtPath<Font>(Fonts + "Oswald-Bold.ttf");
+        skin.roboto = AssetDatabase.LoadAssetAtPath<Font>(Fonts + "Roboto-Bold.ttf");
+        skin.panel = PixelArt("panel");
+        skin.button = PixelArt("button");
+        skin.keycap = PixelArt("keycap");
+        skin.hitburst = PixelArt("hitburst");
+        skin.winBanner = PixelArt("winbanner");
+        skin.cooldown = PixelArt("cooldown");
+        EditorUtility.SetDirty(skin);
+
         // the match (a scene NetworkObject, so it exists on the server and on every client)
         GameObject matchGo = new GameObject("Match");
         matchGo.AddComponent<NetworkObject>();
@@ -175,6 +201,7 @@ public static class ArenaBuilder
         SetField(match, "hitSound", Clip("Game/Audio/hit", Gato + "Sounds&Musics/door_entry_sound.mp3"));
         SetField(match, "refusedSound", Clip("Game/Audio/refused", Gato + "Sounds&Musics/glitch_effect.mp3"));
         SetField(match, "winSound", Clip("Game/Audio/win", Gato + "Sounds&Musics/item_collected.mp3"));
+        SetField(match, "roundSound", Clip("Game/Audio/round", Gato + "Sounds&Musics/door_entry_sound.mp3"));
 
         GameObject music = new GameObject("Music");
         AudioSource m = music.AddComponent<AudioSource>();
@@ -182,6 +209,7 @@ public static class ArenaBuilder
         m.loop = true;
         m.volume = 0.12f;
         m.playOnAwake = true;
+        music.AddComponent<GameMusic>();
 
         EditorSceneManager.SaveScene(scene, ScenePath);
         GiveSceneIds(scene);
@@ -239,6 +267,22 @@ public static class ArenaBuilder
         AudioClip thr = (AudioClip)oldSo.FindProperty("throwSound").objectReferenceValue;
         UnityEngine.Object.DestroyImmediate(old);
 
+        // no friction: with friction a cat running into a wall or a platform side hangs there in the air
+        if (!AssetDatabase.IsValidFolder(Out + "Physics")) AssetDatabase.CreateFolder("Assets/Game", "Physics");
+        PhysicsMaterial2D slip = new PhysicsMaterial2D("NoFriction") { friction = 0f, bounciness = 0f };
+        AssetDatabase.CreateAsset(slip, Out + "Physics/NoFriction.physicsMaterial2D");
+        CapsuleCollider2D body = go.GetComponent<CapsuleCollider2D>();
+        body.sharedMaterial = slip;
+        // the old circle ended 0.17 m above the paws, so the cat sank into the floor:
+        // move it down so the paws touch the ground (the head bumps a little lower too)
+        body.offset = new Vector2(body.offset.x, -0.5f + body.size.y / 2f);
+
+        // a material that can turn the cat white when it is hit
+        if (!AssetDatabase.IsValidFolder(Out + "Materials")) AssetDatabase.CreateFolder("Assets/Game", "Materials");
+        Material flash = new Material(Shader.Find("Gato/SpriteFlash")) { name = "CatFlash" };
+        AssetDatabase.CreateAsset(flash, Out + "Materials/CatFlash.mat");
+        go.GetComponent<SpriteRenderer>().sharedMaterial = flash;
+
         Rigidbody2D rb = go.GetComponent<Rigidbody2D>();
         rb.interpolation = RigidbodyInterpolation2D.Interpolate;
         rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
@@ -248,9 +292,11 @@ public static class ArenaBuilder
         SetField(cp, "groundCheck", go.transform.Find("GroundCheck"));
         SetField(cp, "firePoint", go.transform.Find("FirePoint"));
         SetField(cp, "shurikenFx", shurikenFx);
-        SetField(cp, "jumpSound", jump);
-        SetField(cp, "footstepSound", step);
-        SetField(cp, "throwSound", thr);
+        // our own sounds when they are there, the single player ones otherwise
+        SetField(cp, "jumpSound", Clip("Game/Audio/jump", AssetDatabase.GetAssetPath(jump)));
+        SetField(cp, "footstepSound", Clip("Game/Audio/step", AssetDatabase.GetAssetPath(step)));
+        SetField(cp, "throwSound", Clip("Game/Audio/throw", AssetDatabase.GetAssetPath(thr)));
+        SetField(cp, "readySound", Clip("Game/Audio/ready", ""));
 
         GameObject prefab = PrefabUtility.SaveAsPrefabAsset(go, Out + "Prefabs/NetCat.prefab");
         UnityEngine.Object.DestroyImmediate(go);
@@ -343,6 +389,23 @@ public static class ArenaBuilder
     }
 
     /// Our own sound if we made one (Assets/Game/Audio/name.wav or .mp3), otherwise a Gato sound.
+    /// A pixel art picture for the HUD: no smoothing, no compression, keep its exact size.
+    private static Texture2D PixelArt(string name)
+    {
+        string path = Out + "UI/" + name + ".png";
+        if (AssetImporter.GetAtPath(path) is TextureImporter ti)
+        {
+            ti.textureType = TextureImporterType.GUI;
+            ti.filterMode = FilterMode.Point;
+            ti.textureCompression = TextureImporterCompression.Uncompressed;
+            ti.mipmapEnabled = false;
+            ti.npotScale = TextureImporterNPOTScale.None;
+            ti.alphaIsTransparency = true;
+            ti.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
     private static AudioClip Clip(string ours, string fallback)
     {
         foreach (string ext in new[] { ".wav", ".mp3", ".ogg" })

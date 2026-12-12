@@ -7,7 +7,8 @@ earlier. For this project we turned it into a small multiplayer game:
 
 * up to **3 cats** (Gato, Miso, Pamuk) in one arena, everything fits on one screen
 * the server puts a holographic **fish** somewhere in the arena, the first cat that touches it gets **+1**
-* **E** throws a shuriken. If it hits another cat, that cat is stunned for 1.2 s and **drops one fish**
+* **E** throws a shuriken (once every 2 s). If it hits another cat, that cat flashes white, is stunned for 1.2 s
+  and **drops one fish**. Then it is safe for 1.5 s, so one player can not keep another one stunned
 * the first cat with **5 fish wins** the round. After 5 seconds a new round starts
 
 The game is the same in both folders. Only the network is different:
@@ -15,7 +16,7 @@ The game is the same in both folders. Only the network is different:
 | folder | architecture | who is the server |
 |---|---|---|
 | [`dedicated/`](dedicated) | dedicated server (Part A) | a separate server program. Nobody plays on it |
-| [`listen/`](listen) | listen server (Part B) | the player who presses **Start Host** |
+| [`listen/`](listen) | listen server (Part B) | the player who presses **HOST GAME** |
 
 The only code difference between the two folders is one line in `Assets/Scripts/Net/NetMode.cs`
 (`Listen = false` / `Listen = true`).
@@ -55,8 +56,8 @@ GatoFishGrab.exe -batchmode -nographics -server -logFile server_log.txt
 
 * No window opens. This is the server. It only runs the game, nobody plays on it.
 * `-port 7771` changes the port. The default port is **7770 (UDP)**.
-* The log file shows what the server decides, for example `[Match] Gato took the fish: 3/5` or
-  `[Server] Miso (client 2): REFUSED: teleport ...`.
+* The log file shows what the server decides, for example `[Match] Gato grabbed a fish: 3/5` or
+  `[Server] Miso (client 2): REFUSED: blink ...`.
 * The first time, Windows Firewall asks if `GatoFishGrab.exe` can use the network. Click **Allow**. If the
   network is set to *Public*, also tick Public (or set the Wi-Fi to *Private* in Windows settings).
 * To stop the server, close the terminal or press Ctrl+C.
@@ -65,7 +66,7 @@ GatoFishGrab.exe -batchmode -nographics -server -logFile server_log.txt
 of the Wi-Fi or Ethernet adapter, for example `192.168.1.3`.
 
 **3. Start the game on each player's computer** (double-click `GatoFishGrab.exe`). In the box in the middle:
-type the server IP into *Server IP*, keep port `7770`, press **Join the server**.
+type the server IP into *Server IP*, keep port `7770`, press **JOIN SERVER**.
 
 Each player gets a cat. A third player can join the same way. A fourth player only watches.
 
@@ -81,10 +82,10 @@ You need 2 computers (3 if you want 3 cats). There is no server program in this 
 
 **With an IP address (same network):**
 
-1. Player 1 (the host) starts the game and presses **Start Host**. This window is now the server **and** a
+1. Player 1 (the host) starts the game and presses **HOST GAME**. This window is now the server **and** a
    player. The top bar shows the host's IP address and the port.
 2. Player 2 (the guest) starts the game on another computer, types the host's IP into *Host IP*, keeps port
-   `7770` and presses **Join the host**.
+   `7770` and presses **JOIN HOST**.
 3. Windows Firewall on the **host** computer must allow `GatoFishGrab.exe` (see Part A).
 
 **With a Unity Relay join code (bonus, works across different networks, no IP needed):**
@@ -101,13 +102,13 @@ Players sign in anonymously.
 |---|---|
 | A / D or arrow keys | run |
 | Space | jump |
-| E | throw a shuriken |
+| E | throw a shuriken (every 2 s, the bar shows RECHARGING / READY) |
 | F7 | latency test on/off: adds **150 ms** to every packet this computer sends |
 | F8 | cheat 1: "I took the fish" while standing far away from it |
 | F9 | cheat 2: teleport onto the fish |
 | F10 | cheat 3: "+1 fish for me" |
 | R | restart the round (only the host can) |
-| M | sound on/off. The **Volume** slider is in the bottom right corner (it is saved) |
+| M | all sound on/off. **MUSIC** and **SFX** have their own slider in the bottom right corner (saved) |
 
 ## Who decides what (authority)
 
@@ -123,12 +124,12 @@ Players sign in anonymously.
 
 All of this is in `Assets/Scripts/Net/Match.cs` and `CatPlayer.cs` (look for `[ServerRpc]` and "Server only").
 
-**The cheats we show** (the result is shown on screen in yellow and in the server feed in the top right corner):
+**The cheats we show** (the result is shown in red under the top bar and in the ARENA FEED in the top right corner):
 
-* F8: the server measures the distance to the fish and answers `REFUSED: you are 12.8 m away from the fish`.
+* F8: the server measures the distance to the fish and answers `REFUSED: fish is 12.8 m away`.
 * F9: the cheater's own screen moves the cat, but the server sees a jump of many metres in one tick and answers
-  `REFUSED: teleport (12.8 m in 0.03 s)`. The cat goes back. The other players never see the teleport.
-* F10: on a dedicated server client: `REFUSED: only the server gives fish`.
+  `REFUSED: blink (12.8 m in 0.03 s)`. The cat goes back. The other players never see the teleport.
+* F10: on a dedicated server client: `REFUSED: server only`.
 
 ## Same game on every screen, also for late joiners
 
@@ -155,7 +156,7 @@ does not wait for the server. The other players see the lagging cat a bit in the
 3. Other cats are smoothed between ticks (interpolation), so they do not jump every 33 ms.
 4. The hit circle is a bit bigger than the cat (0.75), because the thrower sees the target a little in the past.
 5. The server's move check is not too strict (a small slack), so late packets that arrive together are not
-   refused as teleports.
+   refused as blinks. A new fish never appears inside that budget around a cat, so F9 is always caught.
 
 ## Listen version: what only the host can do, and what happens when the host leaves
 
@@ -188,7 +189,9 @@ Assets/Scripts/Net/CatPlayer.cs      one player: input, owner movement, server c
 Assets/Scripts/Net/Match.cs          the server's decisions: joining, fish, shuriken, score, winner
 Assets/Scripts/Net/ShurikenFx.cs     only the flying picture of a shuriken
 Assets/Scripts/Tools/ConnectionHud.cs   lobby, top bar, RTT, F7 lag test, Relay buttons
-Assets/Scripts/Tools/ServerBootstrap.cs starts the server by itself in -batchmode / -server
+Assets/Scripts/Tools/ServerBootstrap.cs starts the server by itself in -batchmode / -server, stops it when StartServer.bat is closed
+Assets/Scripts/Tools/UiSkin.cs          fonts, frames and colours of the on-screen text
+Assets/Scripts/Tools/GameAudio.cs       music and effect volume (saved), M mutes
 Assets/Scripts/Tools/RelayLink.cs       Unity Relay (listen version)
 Assets/Scripts/Editor/ArenaBuilder.cs   builds the Arena scene from the Gato art (menu Gato > Build Arena Scene)
 Assets/The Journey of Gato/          art, sounds and scripts of our single-player game (not used by the arena)

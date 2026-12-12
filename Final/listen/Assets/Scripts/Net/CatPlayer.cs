@@ -6,6 +6,7 @@
 //
 // Keys:  A/D or arrows = run, Space = jump, E = shuriken
 //        F7 = 150 ms lag on/off, F8 / F9 / F10 = the three cheats from the video, R = restart (host only)
+//        a hit cat is stunned 1.2 s (blinks white), then safe for 1.5 s; E can be thrown every 2 s
 using System.Collections.Generic;
 using FishNet.Connection;
 using FishNet.Object;
@@ -28,6 +29,7 @@ public class CatPlayer : NetworkBehaviour
     public readonly SyncVar<int>  Slot    = new SyncVar<int>(-1);
     public readonly SyncVar<int>  Fish    = new SyncVar<int>(0);
     public readonly SyncVar<bool> Stunned = new SyncVar<bool>(false);
+    public readonly SyncVar<bool> Shielded = new SyncVar<bool>(false);   // right after a stun: shuriken pass through
     // the last position the server ACCEPTED. Unreliable and every tick: an old position is useless anyway.
     public readonly SyncVar<Vector2> Pos  = new SyncVar<Vector2>(Vector2.zero, new SyncTypeSettings(0f, Channel.Unreliable));
     public readonly SyncVar<bool> FacingLeft = new SyncVar<bool>(false, new SyncTypeSettings(0f, Channel.Unreliable));
@@ -43,15 +45,26 @@ public class CatPlayer : NetworkBehaviour
     [SerializeField] private float maxRunSpeed = 6.5f;     // a cat runs 5 m/s
     [SerializeField] private float maxSpeed = 16f;         // up and down: faster than any real jump or fall
     [SerializeField] private float maxBurst = 3f;          // how much movement may be saved up (late packets, a frame hitch with several physics steps)
-    [SerializeField] private float throwCooldown = 0.5f;
+    [SerializeField] private float throwCooldown = 2f;
 
     [Header("Look and sound")]
     [SerializeField] private GameObject shurikenFx;
-    [SerializeField] private AudioClip jumpSound, footstepSound, throwSound;
+    [SerializeField] private AudioClip jumpSound, footstepSound, throwSound, readySound;
+
+    // this computer's clock when the cat got stunned / protected: for the hit burst and the SAFE tag
+    public float StunStartedAt { get; private set; } = -10f;
+    public float ShieldStartedAt { get; private set; } = -10f;
+    private bool _wasCooling;
 
     public string CatName => Slot.Value >= 0 ? Names[Slot.Value] : "?";
     public Color CatColor => Slot.Value >= 0 ? Colors[Slot.Value] : Color.white;
     public Vector2 Center => Pos.Value + new Vector2(0f, 0.1f);
+    public bool CanBeHit => !Stunned.Value && !Shielded.Value;
+    public float ThrowCooldown => throwCooldown;
+    public float ThrowReadyIn => Mathf.Max(0f, _nextThrow - Time.time);
+
+    public const float StunTime = 1.2f;
+    public const float ShieldTime = 1.5f;   // longer than the 2 s cooldown minus the stun: one thrower can not stun-lock you
 
     private Rigidbody2D _rb;
     private SpriteRenderer _sprite;
@@ -69,7 +82,9 @@ public class CatPlayer : NetworkBehaviour
     private float _lastMoveTime;
     private float _lastRefuseFlash;
     private float _lastServerThrow = -10f;   // so the first throw right after start is not "too fast"
-    private float _stunUntil;
+    private float _stunUntil, _shieldUntil;
+    private MaterialPropertyBlock _mpb;
+    private static readonly int FlashId = Shader.PropertyToID("_Flash");
     private float _placeGraceUntil;          // short quiet time after the server moved the cat
     private Vector2 _shownTarget;           // other cats: where we glide to (Pos, or a reliable new-round place)
     private float _budgetX, _budgetY;
@@ -83,6 +98,8 @@ public class CatPlayer : NetworkBehaviour
         _col = GetComponent<Collider2D>();
         _groundMask = LayerMask.GetMask("Ground");
         Pos.OnChange += (prev, next, asServer) => _shownTarget = next;
+        Stunned.OnChange += (prev, next, asServer) => { if (next && !prev) StunStartedAt = Time.time; };
+        Shielded.OnChange += (prev, next, asServer) => { if (next && !prev) ShieldStartedAt = Time.time; };
     }
 
     public override void OnStartNetwork()
@@ -106,7 +123,7 @@ public class CatPlayer : NetworkBehaviour
 
     public override void OnStopServer()
     {
-        if (Match.Instance != null && Slot.Value >= 0) Match.Announce($"{CatName} left the game");
+        if (Match.Instance != null && Slot.Value >= 0) Match.Announce($"{CatName} left the arena");
     }
 
     public override void OnStartClient()
@@ -132,9 +149,15 @@ public class CatPlayer : NetworkBehaviour
     {
         if (_sprite != null)
         {
+            // stunned: blinks white. Protected after the stun: flickers see-through.
             Color tint = Slot.Value >= 0 ? Tints[Slot.Value] : Color.white;
-            if (Stunned.Value) tint.a = 0.45f + 0.35f * Mathf.PingPong(Time.time * 6f, 1f);
+            bool blink = Mathf.Repeat(Time.time * 8f, 1f) < 0.5f;
+            if (Shielded.Value && !Stunned.Value) { tint = Color.Lerp(tint, UiSkin.Cyan, 0.3f); tint.a = blink ? 1f : 0.35f; }
             _sprite.color = tint;
+            if (_mpb == null) _mpb = new MaterialPropertyBlock();
+            _sprite.GetPropertyBlock(_mpb);
+            _mpb.SetFloat(FlashId, Stunned.Value && blink ? 0.9f : 0f);
+            _sprite.SetPropertyBlock(_mpb);
         }
 
         if (!IsOwner)
@@ -148,6 +171,10 @@ public class CatPlayer : NetworkBehaviour
         if (canPlay && Input.GetButtonDown("Jump") && _grounded) _jump = true;
         if (canPlay && Input.GetKeyDown(KeyCode.E)) Throw();
 
+        bool cooling = ThrowReadyIn > 0f;
+        if (_wasCooling && !cooling) Play(readySound, 0.42f);
+        _wasCooling = cooling;
+
         if (Input.GetKeyDown(KeyCode.F8)) CheatClaimFish();
         if (Input.GetKeyDown(KeyCode.F9)) CheatTeleport();
         if (Input.GetKeyDown(KeyCode.F10)) GiveMeAFish();
@@ -158,7 +185,7 @@ public class CatPlayer : NetworkBehaviour
 
         if (_grounded && Mathf.Abs(_x) > 0.1f && Time.time >= _nextStep)
         {
-            Play(footstepSound, 0.25f);
+            Play(footstepSound, 0.22f);
             _nextStep = Time.time + 0.35f;
         }
 
@@ -173,14 +200,15 @@ public class CatPlayer : NetworkBehaviour
     {
         if (!IsOwner) return;
 
-        if (groundCheck != null) _grounded = Physics2D.OverlapCircle(groundCheck.position, 0.2f, _groundMask);
-
         float vy = _rb.linearVelocity.y;
+        // moving up means not standing: on the way up through a platform the feet touch it, that is not a floor yet
+        if (groundCheck != null) _grounded = vy <= 0.1f && Physics2D.OverlapCircle(groundCheck.position, 0.2f, _groundMask);
+
         if (_jump)
         {
             vy = jumpForce;
             _jump = false;
-            Play(jumpSound, 0.45f);
+            Play(jumpSound, 0.38f);
         }
         _rb.linearVelocity = new Vector2(_x * moveSpeed, vy);
     }
@@ -241,8 +269,8 @@ public class CatPlayer : NetworkBehaviour
 
         string why = null;
         if (Mathf.Abs(d.x) > _budgetX || Mathf.Abs(d.y) > _budgetY)
-            why = $"teleport ({d.magnitude:0.0} m in {Mathf.Max(dt, (float)TimeManager.TickDelta):0.00} s)";
-        else if (Match.Instance != null && !Match.Instance.InsideArena(p)) why = "outside the arena";
+            why = $"blink ({d.magnitude:0.0} m in {Mathf.Max(dt, (float)TimeManager.TickDelta):0.00} s)";
+        else if (Match.Instance != null && !Match.Instance.InsideArena(p)) why = "past the arena edge";
 
         if (why != null)
         {
@@ -258,7 +286,9 @@ public class CatPlayer : NetworkBehaviour
         Pos.Value = p;
         FacingLeft.Value = left;
         Anim.Value = anim;
-        transform.position = p;
+        // on the host this is also the player's own cat: moving it here would pull the real body back
+        // to where it was a tick ago (lower jumps, cats hanging in the air). Only the server's copy follows.
+        if (!IsOwner) transform.position = p;
     }
 
     [TargetRpc]
@@ -277,6 +307,7 @@ public class CatPlayer : NetworkBehaviour
         _lastMoveTime = Time.realtimeSinceStartup;
         _placeGraceUntil = _lastMoveTime + 1f;
         Stunned.Value = false;
+        Shielded.Value = false;
         SnapBack(Owner, p);
         RpcPlace(p);
     }
@@ -311,8 +342,8 @@ public class CatPlayer : NetworkBehaviour
     private void CmdThrow(Vector2 from, float dir)
     {
         if (Stunned.Value || (Match.Instance != null && Match.Instance.Frozen)) return;
-        if (Time.time - _lastServerThrow < throwCooldown * 0.8f) { Refuse("REFUSED: throwing too fast"); return; }
-        if (Vector2.Distance(from, Pos.Value) > 2f) { Refuse("REFUSED: the shuriken does not start at your cat"); return; }
+        if (Time.time - _lastServerThrow < throwCooldown * 0.8f) { Refuse("REFUSED: shuriken recharging"); return; }
+        if (Vector2.Distance(from, Pos.Value) > 2f) { Refuse("REFUSED: shuriken must start at your cat"); return; }
 
         _lastServerThrow = Time.time;
         Match.Instance.ServerShuriken(this, from, Mathf.Sign(dir));
@@ -324,7 +355,7 @@ public class CatPlayer : NetworkBehaviour
 
     private void ShowShuriken(Vector2 from, float dir)
     {
-        Play(throwSound, 0.55f);
+        Play(throwSound, 0.45f);
         if (_animator != null && IsOwner) _animator.Play("Attack", -1, 0f);
         if (shurikenFx == null) return;
         GameObject fx = Instantiate(shurikenFx, from, Quaternion.identity);
@@ -332,15 +363,23 @@ public class CatPlayer : NetworkBehaviour
     }
 
     /// Server only.
-    public void ServerStun(float seconds)
+    public void ServerStun()
     {
         Stunned.Value = true;
-        _stunUntil = Time.time + seconds;
+        Shielded.Value = false;
+        _stunUntil = Time.time + StunTime;
     }
 
     private void LateUpdate()
     {
-        if (IsServerStarted && Stunned.Value && Time.time >= _stunUntil) Stunned.Value = false;
+        if (!IsServerStarted) return;
+        if (Stunned.Value && Time.time >= _stunUntil)
+        {
+            Stunned.Value = false;
+            Shielded.Value = true;
+            _shieldUntil = Time.time + ShieldTime;
+        }
+        else if (Shielded.Value && Time.time >= _shieldUntil) Shielded.Value = false;
     }
 
     // ---------------- the cheats we show in the videos ----------------
@@ -348,7 +387,7 @@ public class CatPlayer : NetworkBehaviour
     // F8: "I took the fish" while standing far away from it.
     public void CheatClaimFish()
     {
-        Match.Flash("cheat: I say I took the fish...");
+        Match.Flash("Claiming fish...");
         CmdClaimFish();
     }
 
@@ -356,18 +395,18 @@ public class CatPlayer : NetworkBehaviour
     private void CmdClaimFish()
     {
         Match m = Match.Instance;
-        if (m == null || !m.FishOn.Value || m.Frozen) { Refuse("REFUSED: there is no fish right now"); return; }
-        if (Stunned.Value) { Refuse("REFUSED: you are stunned"); return; }
+        if (m == null || !m.FishOn.Value || m.Frozen) { Refuse("REFUSED: no fish to claim"); return; }
+        if (Stunned.Value) { Refuse("REFUSED: you're stunned"); return; }
         float d = Vector2.Distance(Center, m.FishPos.Value);
-        if (d > Match.PickupRadius) { Refuse($"REFUSED: you are {d:0.0} m away from the fish"); return; }
-        m.ServerAward(this, "took the fish");
+        if (d > Match.PickupRadius) { Refuse($"REFUSED: fish is {d:0.0} m away"); return; }
+        m.ServerAward(this, Match.Grabbed);
     }
 
     // F9: put my cat on the fish. My own screen shows it, then the server says no and puts me back.
     public void CheatTeleport()
     {
         if (Match.Instance == null) return;
-        Match.Flash("cheat: teleport onto the fish...");
+        Match.Flash("Blinking to fish...");
         _rb.position = Match.Instance.FishPos.Value;
         transform.position = _rb.position;
     }
@@ -379,24 +418,24 @@ public class CatPlayer : NetworkBehaviour
         if (IsServerStarted)
         {
             if (Match.Instance == null || Match.Instance.Frozen) return;
-            Match.Instance.ServerAward(this, "gave itself a fish (host)");
-            Match.Flash("HOST: +1 fish. I am the server, nobody checks me.");
+            Match.Instance.ServerAward(this, "grabbed a fish (host)");
+            Match.Flash("HOST +1 FISH: server privilege");
         }
         else
         {
-            Match.Flash("cheat: asking the server for +1 fish...");
+            Match.Flash("Requesting +1 fish...");
             CmdGiveMeAFish();
         }
     }
 
     [ServerRpc]
-    private void CmdGiveMeAFish() => Refuse("REFUSED: only the server gives fish");
+    private void CmdGiveMeAFish() => Refuse("REFUSED: server only");
 
     // R: start a new round. Again only the host can, because only the host is the server.
     public void Restart()
     {
-        if (IsServerStarted) Match.Instance.ServerNewRound("the host restarted the round");
-        else Match.Flash("Only the host can restart (you are not the server)");
+        if (IsServerStarted) Match.Instance.ServerNewRound("host reset the round");
+        else Match.Flash("REFUSED: host only");
     }
 
     /// Server only. Tells the owner why, and writes it in the server log.
@@ -422,6 +461,6 @@ public class CatPlayer : NetworkBehaviour
 
     private void Play(AudioClip clip, float volume)
     {
-        if (_audio != null && clip != null) _audio.PlayOneShot(clip, volume);
+        if (_audio != null && clip != null) _audio.PlayOneShot(clip, volume * GameAudio.Sfx);
     }
 }

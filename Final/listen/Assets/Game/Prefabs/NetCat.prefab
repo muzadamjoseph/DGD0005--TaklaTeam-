@@ -97,7 +97,7 @@ SpriteRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: a97c105638bdf8b4a8650670310a4cd3, type: 2}
+  - {fileID: 2100000, guid: db28ad7268c3e4c44a850e9763146c35, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -167,7 +167,7 @@ CapsuleCollider2D:
   m_Enabled: 1
   serializedVersion: 3
   m_Density: 1
-  m_Material: {fileID: 0}
+  m_Material: {fileID: 6200000, guid: ae4e140787383bf448c8169b5caf99c5, type: 2}
   m_IncludeLayers:
     serializedVersion: 2
     m_Bits: 0
@@ -191,7 +191,7 @@ CapsuleCollider2D:
   m_UsedByEffector: 0
   m_CompositeOperation: 0
   m_CompositeOrder: 0
-  m_Offset: {x: 0.042137146, y: 0.075846195}
+  m_Offset: {x: 0.042137146, y: -0.065906525}
   m_Size: {x: 0.86818695, y: 0.86818695}
   m_Direction: 0
 --- !u!82 &5655229816699276803
@@ -392,11 +392,12 @@ MonoBehaviour:
   maxRunSpeed: 6.5
   maxSpeed: 16
   maxBurst: 3
-  throwCooldown: 0.5
+  throwCooldown: 2
   shurikenFx: {fileID: 6862522552041887568, guid: c54f3fccab374a24780eac6e26369aa7, type: 3}
-  jumpSound: {fileID: 8300000, guid: 4fdbfa92c73d72347a61980cdb3469d3, type: 3}
-  footstepSound: {fileID: 8300000, guid: 4e022f09550f9b44ba19e750c0cb5e10, type: 3}
-  throwSound: {fileID: 8300000, guid: cbab30b846a49dd4d8d15c78f0f78fb7, type: 3}
+  jumpSound: {fileID: 8300000, guid: 2573f4d9654cc8e4baa0ba4d9539cb15, type: 3}
+  footstepSound: {fileID: 8300000, guid: 4bace5ea04c191a44869932632139fb3, type: 3}
+  throwSound: {fileID: 8300000, guid: 095a442c02be11844b51f9aaa92fa9b8, type: 3}
+  readySound: {fileID: 8300000, guid: 446005fe6aa1cd74f84c59fbb164dd6c, type: 3}
 --- !u!1 &5481486439204366034
 GameObject:
   m_ObjectHideFlags: 0

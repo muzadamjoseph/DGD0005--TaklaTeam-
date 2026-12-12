@@ -24,7 +24,7 @@ public class ShurikenFx : MonoBehaviour
 
         bool touchesCat = false;
         foreach (CatPlayer c in CatPlayer.All)
-            if (c != _thrower && !c.Stunned.Value && Vector2.Distance(c.Center, transform.position) < Match.HitRadius) touchesCat = true;
+            if (c != _thrower && c.CanBeHit && Vector2.Distance(c.Center, transform.position) < Match.HitRadius) touchesCat = true;
 
         if (touchesCat || Time.time >= _dieAt) Destroy(gameObject);
     }
