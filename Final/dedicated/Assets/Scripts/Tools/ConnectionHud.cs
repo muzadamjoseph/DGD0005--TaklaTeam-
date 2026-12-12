@@ -70,9 +70,10 @@ public class ConnectionHud : MonoBehaviour
     private string _connectingTo = "", _connectFailed = "";
     private float _connectStart;
 
-    private static string CouldNotConnect(string who) =>
-        $"Can't reach {who}. Check the address, that the {(NetMode.Listen ? "host" : "server")} is running, " +
-        "Tailscale is on, and Firewall allows the game.";
+    private static string CouldNotConnect(string who) => who.StartsWith("Relay")
+        ? $"Can't reach {who}. Check the code and that the host is still in HOST VIA RELAY, or use JOIN HOST with the host's Tailscale IP."
+        : $"Can't reach {who}. Check the address, that the {(NetMode.Listen ? "host" : "server")} is running, " +
+          "Tailscale is on, and Firewall allows the game.";
 
     private void OnClientState(ClientConnectionStateArgs args)
     {
@@ -123,7 +124,7 @@ public class ConnectionHud : MonoBehaviour
     public static void StartServer(NetworkManager nm, ushort port)
     {
         // after a Relay game the transport is still in Relay mode: this puts it back to plain IP + port
-        if (nm.TransportManager.Transport is UnityTransport utp) utp.SetConnectionData("127.0.0.1", port, "0.0.0.0");
+        if (nm.TransportManager.Transport is UnityTransport utp) { utp.UseWebSockets = false; utp.SetConnectionData("127.0.0.1", port, "0.0.0.0"); }
         nm.TransportManager.Transport.SetServerBindAddress("0.0.0.0", IPAddressType.IPv4);
         nm.TransportManager.Transport.SetPort(port);
         nm.ServerManager.StartConnection();
@@ -145,7 +146,7 @@ public class ConnectionHud : MonoBehaviour
 
     private void Join()
     {
-        if (_nm.TransportManager.Transport is UnityTransport utp) utp.SetConnectionData(address.Trim(), Port());
+        if (_nm.TransportManager.Transport is UnityTransport utp) { utp.UseWebSockets = false; utp.SetConnectionData(address.Trim(), Port()); }
         PlayerPrefs.SetString("ip", address.Trim());
         _connectingTo = $"{address.Trim()}:{Port()}";
         _connectStart = Time.time;
@@ -190,7 +191,14 @@ public class ConnectionHud : MonoBehaviour
     private async void JoinViaRelay()
     {
         _relayBusy = true;
-        try { await RelayLink.StartGuestAsync(_nm, _joinCode); }
+        _connectFailed = "";
+        _leavingOnPurpose = false;
+        try
+        {
+            await RelayLink.StartGuestAsync(_nm, _joinCode);
+            _connectingTo = $"Relay room {_joinCode.Trim().ToUpperInvariant()}";   // so the 12 s give-up also covers Relay
+            _connectStart = Time.time;
+        }
         catch (Exception e) { Debug.LogError($"[Relay] Join failed: {e.Message}"); Flash("Relay join failed: " + e.Message); }
         finally { _relayBusy = false; }
     }

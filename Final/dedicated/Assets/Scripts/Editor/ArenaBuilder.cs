@@ -331,6 +331,19 @@ public static class ArenaBuilder
         if (m == null) { Debug.LogWarning("[ArenaBuilder] CreateSceneId not found."); return; }
         object[] args = { scene, true, 0 };
         m.Invoke(null, args);
+
+        // FishNet picks random ids, so two builds of the same scene would not match and the client never gets
+        // the match object. Use a hash of each object's place in the scene instead: same scene = same ids, every build.
+        foreach (NetworkObject nob in scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<NetworkObject>(true)))
+        {
+            string path = nob.name;
+            for (Transform t = nob.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+            ulong id = 14695981039346656037UL;   // FNV-1a
+            foreach (char ch in path) { id ^= ch; id *= 1099511628211UL; }
+            nob.SetSceneId(id == 0 || id == ulong.MaxValue ? 1 : id);
+            EditorUtility.SetDirty(nob);
+            Debug.Log($"[ArenaBuilder] SceneId {path} = {id}");
+        }
         Debug.Log($"[ArenaBuilder] SceneIds set, changed {args[2]}");
     }
 

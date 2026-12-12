@@ -27,7 +27,9 @@ public static class RelayLink
 
         // The transport has to know the Relay room BEFORE it starts, or it listens on a normal port.
         UnityTransport transport = nm.TransportManager.GetTransport<UnityTransport>();
-        transport.SetRelayServerData(allocation.ToRelayServerData("dtls"));
+        // WebSocket over 443 instead of UDP: school and dorm networks often block UDP, 443 always gets out
+        transport.UseWebSockets = true;
+        transport.SetRelayServerData(allocation.ToRelayServerData("wss"));
 
         nm.ServerManager.StartConnection();
         nm.ClientManager.StartConnection();   // the host's own client: stays inside this process
@@ -42,7 +44,8 @@ public static class RelayLink
         JoinAllocation join = await RelayService.Instance.JoinAllocationAsync(code.Trim().ToUpperInvariant());
 
         UnityTransport transport = nm.TransportManager.GetTransport<UnityTransport>();
-        transport.SetRelayServerData(join.ToRelayServerData("dtls"));
+        transport.UseWebSockets = true;
+        transport.SetRelayServerData(join.ToRelayServerData("wss"));
 
         nm.ClientManager.StartConnection();
         Debug.Log($"[Relay] Joined room {code}, connecting through the Relay");
