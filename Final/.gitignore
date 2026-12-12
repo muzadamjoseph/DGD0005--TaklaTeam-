@@ -1,0 +1,18 @@
+# Unity folders that are made again on every computer (no leading slash: works for dedicated/ and listen/)
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+*.log
+*.csproj
+*.sln
+*.slnx
+.vs/
+.vscode/
+.idea/
+*_BurstDebugInformation_DoNotShip/
