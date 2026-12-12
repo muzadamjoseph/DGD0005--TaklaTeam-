@@ -28,6 +28,7 @@ public class ConnectionHud : MonoBehaviour
     private NetworkManager _nm;
     private LocalConnectionState _serverState = LocalConnectionState.Stopped;
     private LocalConnectionState _clientState = LocalConnectionState.Stopped;
+    private float _startedAt;   // when this client got in, to notice a match that never shows up
     private string _port;
     private string _myIps = "";
 
@@ -77,7 +78,7 @@ public class ConnectionHud : MonoBehaviour
     {
         _clientState = args.ConnectionState;
         if (args.ConnectionState == LocalConnectionState.Starting) _hostLeft = false;
-        if (args.ConnectionState == LocalConnectionState.Started) { _wasConnected = true; _connectingTo = ""; }
+        if (args.ConnectionState == LocalConnectionState.Started) { _wasConnected = true; _connectingTo = ""; _startedAt = Time.time; }
         if (args.ConnectionState == LocalConnectionState.Stopped)
         {
             // never got in: wrong IP, server not running, Tailscale off or the firewall said no
@@ -321,8 +322,14 @@ public class ConnectionHud : MonoBehaviour
         {
             long rtt = _nm.TimeManager.RoundTripTime;
             Color c = rtt >= 120 ? UiSkin.Red : rtt >= 60 ? UiSkin.Gold : UiSkin.Hex("#88EE88");
-            UiSkin.Shadow(new Rect(10, 32, 120, 26), $"RTT {rtt} ms", UiSkin.Txt(k?.digits, 20), c, 1f);
-            UiSkin.Shadow(new Rect(132, 34, 120, 22), LagOn ? $"F7 LAG: ON +{testLagMs:0} ms" : "F7 LAG: OFF", UiSkin.Txt(k?.oswald, 12), LagOn ? UiSkin.Red : UiSkin.Dim, 1f);
+            GUIStyle rs = UiSkin.Txt(k?.digits, 20);
+            string rt = $"RTT {rtt} ms";
+            float rw = rs.CalcSize(new GUIContent(rt)).x;   // 3-digit ping is wider, keep the F7 text after it
+            UiSkin.Shadow(new Rect(10, 32, rw + 4, 26), rt, rs, c, 1f);
+            UiSkin.Shadow(new Rect(10 + rw + 10, 34, 140, 22), LagOn ? $"F7 LAG: ON +{testLagMs:0} ms" : "F7 LAG: OFF", UiSkin.Txt(k?.oswald, 12), LagOn ? UiSkin.Red : UiSkin.Dim, 1f);
+            // in, but the arena never came: the other side runs the other exe (listen vs dedicated) or an older build
+            if (Time.time - _startedAt > 4f && (Match.Instance == null || !Match.Instance.IsClientInitialized))
+                UiSkin.Shadow(new Rect(10, 58, 520, 22), NetMode.Listen ? "NO MATCH DATA: the host must use the same listen build as you." : "NO MATCH DATA: use the same build as the server (dedicated). To join a host, open the listen version.", UiSkin.Txt(k?.roboto, 13), UiSkin.Red, 1f);
         }
         if (_serverState == LocalConnectionState.Started)
         {
