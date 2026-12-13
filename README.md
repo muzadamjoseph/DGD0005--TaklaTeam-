@@ -1,6 +1,12 @@
 # DGD0005--TaklaTeam-
 DGD0005 Multiplayer Programming — **Team Takla:** Yusuf Arda Göçer, Efe Can Eser, Bora Deniz Nural
 
+## Final project: Gato: Fish Grab
+
+The final project is in the [`Final/`](Final) folder: [`Final/dedicated`](Final/dedicated) (Part A, dedicated
+server) and [`Final/listen`](Final/listen) (Part B, listen server). Unity and FishNet versions and the step-by-step
+start guide are in [`Final/README.md`](Final/README.md). Part C is [`Final/PartC_peer_to_peer.md`](Final/PartC_peer_to_peer.md).
+
 ## Pong (FishNet, dedicated server or host) — branch `dgd0005-EfeCanEser, dgd0005-BoraDenizNural, dgd0005-YusufArdaGocer`
 
 Two-player networked Pong: one server, two players (LEFT / RIGHT), extra clients are spectators. The server is either a process nobody plays on or, since Week 5, a host: one player's game is the server and a client at once. Unity **6000.3.2f1**, FishNet 4.7.x (free), transport UnityTransport (FishyUnityTransport, port **7770**, or Unity Relay with a join code since Week 6; Tugboat is still on the NetworkManager, unused).
